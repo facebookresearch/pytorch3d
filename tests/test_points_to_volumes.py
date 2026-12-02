@@ -505,7 +505,7 @@ class TestRawFunction(TestCaseMixin, unittest.TestCase):
         self.assertClose(features, expected, atol=1e-6)
 
         # Exercise the backward path at the same boundary coordinate.
-        densities[0, 0, 0, 0, 0].backward()
+        (densities[0, 0, 0, 0, 0] + features.sum() * 0.0).backward()
         self.assertClose(
             points_3d.grad,
             torch.full_like(points_3d, 0.5),
