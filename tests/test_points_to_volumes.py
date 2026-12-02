@@ -466,6 +466,52 @@ class TestRawFunction(TestCaseMixin, unittest.TestCase):
     def test_grad_round_cuda(self):
         self.do_gradcheck(torch.device("cuda:0"), False, False)
 
+    def test_splat_boundary_align_corners_false_cpu(self):
+        self.do_splat_boundary_check(torch.device("cpu"))
+
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA is not available")
+    def test_splat_boundary_align_corners_false_cuda(self):
+        self.do_splat_boundary_check(torch.device("cuda:0"))
+
+    def do_splat_boundary_check(self, device):
+        # With align_corners=False, (-1, -1, -1) maps to (-0.5, -0.5, -0.5)
+        # in voxel coordinates. Only voxel (0, 0, 0) is in bounds and should
+        # receive a positive weight of 0.5 ** 3.
+        points_3d = torch.tensor(
+            [[[-1.0, -1.0, -1.0]]], dtype=torch.float32, device=device,
+            requires_grad=True,
+        )
+        points_features = torch.ones((1, 1, 1), dtype=torch.float32, device=device)
+        volume_densities = torch.zeros((1, 1, 4, 4, 4), device=device)
+        volume_features = torch.zeros((1, 1, 4, 4, 4), device=device)
+        grid_sizes = torch.tensor([[4, 4, 4]], dtype=torch.int64, device=device)
+        mask = torch.ones((1, 1), dtype=torch.float32, device=device)
+
+        densities, features = _points_to_volumes(
+            points_3d,
+            points_features,
+            volume_densities,
+            volume_features,
+            grid_sizes,
+            1.0,
+            mask,
+            False,
+            True,
+        )
+
+        expected = torch.zeros_like(densities)
+        expected[0, 0, 0, 0, 0] = 0.125
+        self.assertClose(densities, expected, atol=1e-6)
+        self.assertClose(features, expected, atol=1e-6)
+
+        # Exercise the backward path at the same boundary coordinate.
+        densities[0, 0, 0, 0, 0].backward()
+        self.assertClose(
+            points_3d.grad,
+            torch.full_like(points_3d, 0.5),
+            atol=1e-6,
+        )
+
     def do_gradcheck(self, device, splat: bool, align_corners: bool):
         """
         Use gradcheck to verify the gradient of _points_to_volumes
