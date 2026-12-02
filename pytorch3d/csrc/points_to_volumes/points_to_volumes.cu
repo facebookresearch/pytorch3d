@@ -98,13 +98,18 @@ __global__ void PointsToVolumesForwardKernel(
           (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset);
       increment_location(x, y, z, 1);
     } else {
-      float x = 0, y = 0, z = 0;
-      float rx = std::modf(
-          (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset, &x);
-      float ry = std::modf(
-          (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset, &y);
-      float rz = std::modf(
-          (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset, &z);
+      const float fx =
+          (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset;
+      const float fy =
+          (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset;
+      const float fz =
+          (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset;
+      const float x = floorf(fx);
+      const float y = floorf(fy);
+      const float z = floorf(fz);
+      const float rx = fx - x;
+      const float ry = fy - y;
+      const float rz = fz - z;
       auto handle_point = [&](bool up_x, bool up_y, bool up_z) {
         float weight =
             (up_x ? rx : 1 - rx) * (up_y ? ry : 1 - ry) * (up_z ? rz : 1 - rz);
@@ -245,13 +250,18 @@ __global__ void PointsToVolumesBackwardKernel(
           (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset);
       increment_location(x, y, z, 1);
     } else {
-      float x = 0, y = 0, z = 0;
-      float rx = std::modf(
-          (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset, &x);
-      float ry = std::modf(
-          (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset, &y);
-      float rz = std::modf(
-          (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset, &z);
+      const float fx =
+          (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset;
+      const float fy =
+          (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset;
+      const float fz =
+          (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset;
+      const float x = floorf(fx);
+      const float y = floorf(fy);
+      const float z = floorf(fz);
+      const float rx = fx - x;
+      const float ry = fy - y;
+      const float rz = fz - z;
       auto handle_point = [&](bool up_x, bool up_y, bool up_z) {
         float weight_x = (up_x ? rx : 1 - rx);
         float weight_y = (up_y ? ry : 1 - ry);
