@@ -128,13 +128,18 @@ void PointsToVolumesForwardCpu(
         // rx is a number between 0 and 1 for the proportion in the x direction:
         // rx==0 means weight all on the lower bound, x, rx=1-eps means most
         // weight on x+1. Ditto for ry and yz.
-        float x = 0, y = 0, z = 0;
-        float rx = std::modf(
-            (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset, &x);
-        float ry = std::modf(
-            (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset, &y);
-        float rz = std::modf(
-            (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset, &z);
+        const float fx =
+            (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset;
+        const float fy =
+            (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset;
+        const float fz =
+            (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset;
+        const float x = std::floor(fx);
+        const float y = std::floor(fy);
+        const float z = std::floor(fz);
+        const float rx = fx - x;
+        const float ry = fy - y;
+        const float rz = fz - z;
         // Define how to fractionally increment one of the 8 locations around
         // the point.
         auto handle_point = [&](bool up_x, bool up_y, bool up_z) {
@@ -261,13 +266,18 @@ void PointsToVolumesBackwardCpu(
             (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset);
         increment_location(x, y, z, 1);
       } else {
-        float x = 0, y = 0, z = 0;
-        float rx = std::modf(
-            (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset, &x);
-        float ry = std::modf(
-            (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset, &y);
-        float rz = std::modf(
-            (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset, &z);
+        const float fx =
+            (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset;
+        const float fy =
+            (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset;
+        const float fz =
+            (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset;
+        const float x = std::floor(fx);
+        const float y = std::floor(fy);
+        const float z = std::floor(fz);
+        const float rx = fx - x;
+        const float ry = fy - y;
+        const float rz = fz - z;
         auto handle_point = [&](bool up_x, bool up_y, bool up_z) {
           float weight_x = (up_x ? rx : 1 - rx);
           float weight_y = (up_y ? ry : 1 - ry);
