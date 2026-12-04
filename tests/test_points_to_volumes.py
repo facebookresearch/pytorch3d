@@ -485,7 +485,6 @@ class TestRawFunction(TestCaseMixin, unittest.TestCase):
         )
         mask = torch.ones((N, P), device=device)
         mask[:, 0] = 0
-        align_corners = False
 
         def f(points_3d_, points_features_):
             (volume_densities_, volume_features_) = _points_to_volumes(
@@ -592,3 +591,88 @@ class TestRawFunction(TestCaseMixin, unittest.TestCase):
             volume_densities_expected[0, 0, 1, 3, 3] = point_weight
 
         self.assertClose(volume_densities, volume_densities_expected)
+
+    def test_boundary_splat_cpu(self):
+        for align_corners in (True, False):
+            with self.subTest(align_corners=align_corners):
+                self.boundary_splat(torch.device("cpu"), align_corners)
+
+    def test_boundary_splat_cuda(self):
+        for align_corners in (True, False):
+            with self.subTest(align_corners=align_corners):
+                self.boundary_splat(torch.device("cuda:0"), align_corners)
+
+    def boundary_splat(self, device, align_corners: bool):
+        """
+        Compare trilinear splatting, forward and backward, with a simple
+        reference on points which include the corners of the volume and
+        points within half a voxel of its faces.
+        """
+        D, H, W, C, P = 4, 5, 6, 2, 300
+        sizes_xyz = torch.tensor([W, H, D], device=device)
+        corners = torch.tensor(list(product((-1.0, 1.0), repeat=3)), device=device)
+        shell = torch.rand((P, 3), device=device) * 2 - 1
+        face = torch.randint(0, 3, (P,), device=device)
+        depth = torch.rand(P, device=device) / sizes_xyz[face]
+        sign = torch.randint(0, 2, (P,), device=device) * 2 - 1
+        shell[torch.arange(P), face] = sign * (1 - depth)
+        points_3d = torch.cat([corners, shell])[None]
+        points_features = torch.rand((1, points_3d.shape[1], C), device=device)
+        grid_sizes = torch.tensor([[D, H, W]], device=device)
+        mask = torch.ones(points_3d.shape[:2], device=device)
+        point_weight = 3.0
+        densities_scale = torch.rand((1, 1, D, H, W), device=device)
+        features_scale = torch.rand((1, C, D, H, W), device=device)
+
+        def reference(points, features):
+            scale_offset = 1 if align_corners else 0
+            offset = 0 if align_corners else 0.5
+            coords = (points[0] + 1) * 0.5 * (sizes_xyz - scale_offset) - offset
+            base = coords.detach().floor()
+            frac = coords - base
+            densities = points.new_zeros(D * H * W)
+            vol_features = points.new_zeros(D * H * W, C)
+            for up in product((0, 1), repeat=3):
+                up_t = torch.tensor(up, device=device)
+                idx = base.long() + up_t
+                weight = torch.where(up_t == 1, frac, 1 - frac).prod(dim=1)
+                valid = ((idx >= 0) & (idx < sizes_xyz)).all(dim=1)
+                weight = weight * valid * point_weight
+                flat = (idx[:, 2] * H + idx[:, 1]) * W + idx[:, 0]
+                flat = torch.where(valid, flat, 0)
+                densities = densities.index_add(0, flat, weight)
+                vol_features = vol_features.index_add(
+                    0, flat, weight[:, None] * features[0]
+                )
+            return (
+                densities.view(1, 1, D, H, W),
+                vol_features.T.reshape(1, C, D, H, W),
+            )
+
+        def actual(points, features):
+            return _points_to_volumes(
+                points,
+                features,
+                torch.zeros((1, 1, D, H, W), device=device),
+                torch.zeros((1, C, D, H, W), device=device),
+                grid_sizes,
+                point_weight,
+                mask,
+                align_corners,
+                True,
+            )
+
+        results = []
+        for fn in (reference, actual):
+            points = points_3d.clone().requires_grad_()
+            features = points_features.clone().requires_grad_()
+            densities, vol_features = fn(points, features)
+            loss = (densities * densities_scale).sum() + (
+                vol_features * features_scale
+            ).sum()
+            loss.backward()
+            results.append((densities, vol_features, points.grad, features.grad))
+
+        self.assertGreaterEqual(results[1][0].min(), 0)
+        for expected, got in zip(*results):
+            self.assertClose(got, expected, atol=1e-4)
