@@ -478,7 +478,9 @@ class TestRawFunction(TestCaseMixin, unittest.TestCase):
         # in voxel coordinates. Only voxel (0, 0, 0) is in bounds and should
         # receive a positive weight of 0.5 ** 3.
         points_3d = torch.tensor(
-            [[[-1.0, -1.0, -1.0]]], dtype=torch.float32, device=device,
+            [[[-1.0, -1.0, -1.0]]],
+            dtype=torch.float32,
+            device=device,
             requires_grad=True,
         )
         points_features = torch.ones((1, 1, 1), dtype=torch.float32, device=device)
