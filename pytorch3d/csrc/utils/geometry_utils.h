@@ -617,15 +617,17 @@ vec3<T> BarycentricCoords3Forward(
   vec3<T> p1 = v2 - v0;
   vec3<T> p2 = p - v0;
 
-  const T d00 = dot(p0, p0);
-  const T d01 = dot(p0, p1);
-  const T d11 = dot(p1, p1);
-  const T d20 = dot(p2, p0);
-  const T d21 = dot(p2, p1);
-
-  const T denom = d00 * d11 - d01 * d01 + kEpsilon;
-  const T w1 = (d11 * d20 - d01 * d21) / denom;
-  const T w2 = (d00 * d21 - d01 * d20) / denom;
+  // With n = p0 x p1 we have |n|^2 = d00 * d11 - d01 * d01 = 4 * area^2.
+  // A constant added to this denominator dominates for small triangles and
+  // pushes the coordinates of far away points towards 0, so no epsilon is
+  // used. Working with cross products also avoids the cancellation of
+  // d00 * d11 - d01 * d01 for thin triangles.
+  // For a degenerate triangle denom is 0 and the coordinates are not finite,
+  // so IsInsideTriangle returns False.
+  const vec3<T> n = cross(p0, p1);
+  const T denom = dot(n, n);
+  const T w1 = dot(cross(p2, p1), n) / denom;
+  const T w2 = dot(cross(p0, p2), n) / denom;
   const T w0 = 1.0f - w1 - w2;
 
   return vec3<T>(w0, w1, w2);

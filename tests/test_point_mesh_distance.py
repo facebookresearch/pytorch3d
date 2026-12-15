@@ -105,7 +105,7 @@ class TestPointMeshDistance(TestCaseMixin, unittest.TestCase):
         d20 = v2.dot(v0)
         d21 = v2.dot(v1)
 
-        denom = d00 * d11 - d01 * d01 + TestPointMeshDistance.eps()
+        denom = d00 * d11 - d01 * d01
         s2 = (d11 * d20 - d01 * d21) / denom
         s3 = (d00 * d21 - d01 * d20) / denom
         s1 = 1.0 - s2 - s3
@@ -891,6 +891,125 @@ class TestPointMeshDistance(TestCaseMixin, unittest.TestCase):
                 meshes.verts_list()[i].grad, meshes_op.verts_list()[i].grad
             )
             self.assertClose(pcls.points_list()[i].grad, pcls_op.points_list()[i].grad)
+
+    @staticmethod
+    def _exact_point_to_tri_distance(point: torch.Tensor, tri: torch.Tensor):
+        """
+        Squared distance of point to the closest point of triangle tri, in the
+        precision of the inputs (use float64 for an exact reference).
+        Closest point on a triangle, see Ericson, Real-Time Collision Detection.
+
+        Args:
+            point: FloatTensor of shape (3)
+            tri: FloatTensor of shape (3, 3)
+        Returns:
+            dist: FloatTensor of shape ()
+        """
+        a, b, c = tri.unbind(0)
+        ab, ac, ap = b - a, c - a, point - a
+        d1, d2 = ab.dot(ap), ac.dot(ap)
+        bp, cp = point - b, point - c
+        d3, d4 = ab.dot(bp), ac.dot(bp)
+        d5, d6 = ab.dot(cp), ac.dot(cp)
+        vc = d1 * d4 - d3 * d2
+        vb = d5 * d2 - d1 * d6
+        va = d3 * d6 - d5 * d4
+        if d1 <= 0 and d2 <= 0:
+            q = a
+        elif d3 >= 0 and d4 <= d3:
+            q = b
+        elif vc <= 0 and d1 >= 0 and d3 <= 0:
+            q = a + ab * (d1 / (d1 - d3))
+        elif d6 >= 0 and d5 <= d6:
+            q = c
+        elif vb <= 0 and d2 >= 0 and d6 <= 0:
+            q = a + ac * (d2 / (d2 - d6))
+        elif va <= 0 and d4 - d3 >= 0 and d5 - d6 >= 0:
+            q = b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)))
+        else:
+            q = a + (ab * vb + ac * vc) / (va + vb + vc)
+        return (point - q).dot(point - q)
+
+    def test_point_face_distance_small_triangles(self):
+        """
+        The distance to a triangle must not depend on the size of the triangle.
+        Triangles with an area below about 5e-5 used to be handled wrongly:
+        the inside test divided by 4 * area^2 + 1e-8, so far away points
+        were reported inside and got their distance to the plane of the triangle.
+        """
+        min_triangle_area = 0.0
+        # The normal of the triangle is still normalized with vEpsilon = 1e-8,
+        # a relative error of about vEpsilon / (2 * area) in the distance for
+        # points above the interior. That is below 1e-3 for these triangles.
+        for size in [1.0, 1e-2, 5e-3]:
+            # right triangle in the z = 0 plane with area size^2 / 2
+            tri = torch.tensor(
+                [[0.0, 0.0, 0.0], [size, 0.0, 0.0], [0.0, size, 0.0]],
+                dtype=torch.float64,
+            )
+            offsets = torch.tensor(
+                [
+                    [0.2, 0.2, 0.1],  # above the interior
+                    [3.0, 3.0, 0.2],  # outside, beyond the hypotenuse
+                    [-2.0, 0.5, 0.3],  # outside, beyond the edge (v0, v2)
+                    [0.5, -2.0, -0.3],  # outside, beyond the edge (v0, v1)
+                    [-1.0, -1.0, 0.0],  # outside, closest to the vertex v0
+                ],
+                dtype=torch.float64,
+            )
+            points = offsets * size
+            expected = torch.stack(
+                [self._exact_point_to_tri_distance(p, tri) for p in points]
+            )
+            tris32 = tri.float()[None]
+            devices = [torch.device("cpu")]
+            if torch.cuda.is_available():
+                devices.append(get_random_cuda_device())
+            for device in devices:
+                pts = points.float().to(device)
+                tris = tris32.to(device)
+
+                # one distance per (point, face) pair
+                dists = _C.point_face_array_dist_forward(pts, tris, min_triangle_area)[
+                    :, 0
+                ]
+                self.assertClose(dists.cpu(), expected.float(), rtol=2e-3, atol=0.0)
+
+                # the gradient wrt the points is 2 * (point - closest point)
+                grad_dists = torch.ones((len(points), 1), device=device)
+                grad_pts, _ = _C.point_face_array_dist_backward(
+                    pts, tris, grad_dists, min_triangle_area
+                )
+                pts64 = points.clone().requires_grad_(True)
+                for i in range(len(points)):
+                    self._exact_point_to_tri_distance(pts64[i], tri).backward()
+                self.assertClose(
+                    grad_pts.cpu(), pts64.grad.float(), rtol=1e-3, atol=1e-6 * size
+                )
+
+    def test_point_face_distance_zero_area_triangle(self):
+        """
+        A triangle with zero area is a segment. Its barycentric coordinates are
+        not finite, which must not make the distance or its gradients non-finite.
+        """
+        tri = torch.tensor([[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]])
+        points = torch.tensor([[0.3, 0.4, 0.5], [1.5, -1.0, 0.2], [-1.0, 1.0, 1.0]])
+        # squared distances to the segment from (0, 0, 0) to (2, 0, 0)
+        expected = torch.tensor([0.41, 1.04, 3.0])
+        devices = [torch.device("cpu")]
+        if torch.cuda.is_available():
+            devices.append(get_random_cuda_device())
+        for device in devices:
+            pts = points.to(device)
+            tris = tri.to(device)
+            dists = _C.point_face_array_dist_forward(pts, tris, 0.0)[:, 0]
+            self.assertClose(dists.cpu(), expected)
+            grad_dists = torch.ones((len(points), 1), device=device)
+            grad_pts, grad_tris = _C.point_face_array_dist_backward(
+                pts, tris, grad_dists, 0.0
+            )
+            self.assertTrue(torch.isfinite(grad_pts).all().item())
+            self.assertTrue(torch.isfinite(grad_tris).all().item())
 
     def test_small_faces_case(self):
         for device in [torch.device("cpu"), torch.device("cuda:0")]:

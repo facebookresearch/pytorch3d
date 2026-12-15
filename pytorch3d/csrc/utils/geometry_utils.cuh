@@ -515,15 +515,17 @@ __device__ inline float3 BarycentricCoords3Forward(
   float3 p1 = v2 - v0;
   float3 p2 = p - v0;
 
-  const float d00 = dot(p0, p0);
-  const float d01 = dot(p0, p1);
-  const float d11 = dot(p1, p1);
-  const float d20 = dot(p2, p0);
-  const float d21 = dot(p2, p1);
-
-  const float denom = d00 * d11 - d01 * d01 + kEpsilon;
-  const float w1 = (d11 * d20 - d01 * d21) / denom;
-  const float w2 = (d00 * d21 - d01 * d20) / denom;
+  // With n = p0 x p1 we have |n|^2 = d00 * d11 - d01 * d01 = 4 * area^2.
+  // A constant added to this denominator dominates for small triangles and
+  // pushes the coordinates of far away points towards 0, so no epsilon is
+  // used. Working with cross products also avoids the cancellation of
+  // d00 * d11 - d01 * d01 for thin triangles.
+  // For a degenerate triangle denom is 0 and the coordinates are not finite,
+  // so IsInsideTriangle returns False.
+  const float3 n = cross(p0, p1);
+  const float denom = dot(n, n);
+  const float w1 = dot(cross(p2, p1), n) / denom;
+  const float w2 = dot(cross(p0, p2), n) / denom;
   const float w0 = 1.0f - w1 - w2;
 
   return make_float3(w0, w1, w2);
