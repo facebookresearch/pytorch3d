@@ -298,9 +298,9 @@ class FrameData(Mapping[str, Any]):
         if depth_map is not None:
             clamp_bbox_xyxy_depth = rescale_bbox(
                 clamp_bbox_xyxy,
+                tuple(effective_image_size_hw.tolist()),
                 # pyrefly: ignore [bad-argument-type]
                 tuple(depth_map.shape[-2:]),
-                effective_image_size_hw,
             ).long()
             self.depth_map = crop_around_box(
                 depth_map,
@@ -312,9 +312,9 @@ class FrameData(Mapping[str, Any]):
         if depth_mask is not None:
             clamp_bbox_xyxy_depth = rescale_bbox(
                 clamp_bbox_xyxy,
+                tuple(effective_image_size_hw.tolist()),
                 # pyrefly: ignore [bad-argument-type]
                 tuple(depth_mask.shape[-2:]),
-                effective_image_size_hw,
             ).long()
             self.depth_mask = crop_around_box(
                 depth_mask,
@@ -356,7 +356,7 @@ class FrameData(Mapping[str, Any]):
                 self.fg_probability,
                 image_height=image_height,
                 image_width=image_width,
-                mode="nearest",
+                mode="nearest-exact",
             )
 
         if self.image_rgb is not None:
@@ -369,7 +369,7 @@ class FrameData(Mapping[str, Any]):
                 self.depth_map,
                 image_height=image_height,
                 image_width=image_width,
-                mode="nearest",
+                mode="nearest-exact",
             )
 
         if self.depth_mask is not None:
@@ -377,7 +377,7 @@ class FrameData(Mapping[str, Any]):
                 self.depth_mask,
                 image_height=image_height,
                 image_width=image_width,
-                mode="nearest",
+                mode="nearest-exact",
             )
 
         if self.camera is not None:

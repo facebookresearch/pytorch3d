@@ -8,6 +8,7 @@ import unittest
 
 import numpy as np
 import torch
+from pytorch3d.implicitron.dataset.frame_data import FrameData
 from pytorch3d.implicitron.dataset.utils import (
     bbox_xywh_to_xyxy,
     bbox_xyxy_to_xywh,
@@ -107,6 +108,38 @@ class TestBBox(TestCaseMixin, unittest.TestCase):
         clamped_bbox_xyxy = get_clamp_bbox(bbox_xywh, box_crop_context=2)
         # size multiplied by 2 and added coordinates
         self.assertClose(clamped_bbox_xyxy, torch.Tensor([-3, -4, 9, 11]))
+
+    def test_crop_frame_data_with_smaller_depth(self):
+        depth = torch.arange(16.0).view(1, 4, 4)
+        frame_data = FrameData(
+            image_rgb=torch.zeros(3, 8, 8),
+            effective_image_size_hw=torch.LongTensor([8, 8]),
+            depth_map=depth,
+            depth_mask=depth.clone(),
+        )
+        frame_data.crop_by_given_bbox_(0.0, torch.LongTensor([2, 2, 4, 4]))
+        self.assertEqual(frame_data.image_rgb.shape, (3, 4, 4))
+        self.assertClose(frame_data.depth_map, depth[:, 1:3, 1:3])
+        self.assertClose(frame_data.depth_mask, depth[:, 1:3, 1:3])
+
+    def test_resize_image_scale(self):
+        # The content is scaled by exactly the returned scale (which is what
+        # the camera is adjusted by), even if the image size isn't divisible.
+        rows = torch.arange(333.0)[:, None].expand(1, 333, 500)
+        resized, scale, _ = resize_image(rows, 256, 256)
+        self.assertEqual(scale, 256 / 500)
+        expected = (torch.arange(170.0) + 0.5) / scale - 0.5
+        self.assertClose(resized[0, :170, 0], expected, atol=1e-3)
+
+    def test_resize_frame_masks_nearest_pixel_centers(self):
+        # Downscaling masks by 3 takes the middle source pixel of each 3x3 block.
+        frame_data = FrameData(
+            image_rgb=torch.zeros(3, 3, 9),
+            fg_probability=torch.arange(27.0).view(1, 3, 9),
+            effective_image_size_hw=torch.LongTensor([3, 9]),
+        )
+        frame_data.resize_frame_(torch.LongTensor([1, 3]))
+        self.assertClose(frame_data.fg_probability, torch.tensor([[[10.0, 13, 16]]]))
 
     def test_rescale_bbox(self):
         bbox = torch.Tensor([0.0, 1.0, 3.0, 4.0])

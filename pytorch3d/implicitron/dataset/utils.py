@@ -230,7 +230,7 @@ def resize_image(
         scale_factor=minscale,
         mode=mode,
         align_corners=False if mode == "bilinear" else None,
-        recompute_scale_factor=True,
+        recompute_scale_factor=False,
     )[0]
 
     imre_ = torch.zeros(image.shape[0], image_height, image_width)

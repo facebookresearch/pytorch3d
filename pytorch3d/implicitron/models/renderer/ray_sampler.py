@@ -213,7 +213,7 @@ class AbstractMaskRaySampler(RaySamplerBase, torch.nn.Module):
             sample_mask = torch.nn.functional.interpolate(
                 mask,
                 size=[self.image_height, self.image_width],
-                mode="nearest",
+                mode="nearest-exact",
             )[:, 0]
 
         min_depth, max_depth = self._get_min_max_depth_bounds(cameras)
