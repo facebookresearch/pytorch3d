@@ -19,6 +19,7 @@ from pytorch3d.io.mtl_io import (
     _bilinear_interpolation_grid_sample,
     _bilinear_interpolation_vectorized,
     _parse_mtl,
+    make_material_atlas,
 )
 from pytorch3d.renderer import TexturesAtlas, TexturesUV, TexturesVertex
 from pytorch3d.structures import join_meshes_as_batch, Meshes
@@ -669,9 +670,28 @@ class TestMeshObjIO(TestCaseMixin, unittest.TestCase):
             create_texture_atlas=True,
             texture_atlas_size=15,
             texture_wrap="repeat",
+            texture_align_corners=True,
         )
 
         self.assertClose(expected_atlas, aux.texture_atlas, atol=5e-5)
+
+    def test_texture_align_corners(self):
+        obj_filename = TUTORIAL_DATA_DIR / "cow_mesh/cow.obj"
+        for kwargs, expected in (({}, False), ({"texture_align_corners": True}, True)):
+            mesh = load_objs_as_meshes([obj_filename], **kwargs)
+            self.assertEqual(mesh.textures.align_corners, expected)
+            mesh = IO().load_mesh(obj_filename, **kwargs)
+            self.assertEqual(mesh.textures.align_corners, expected)
+
+    def test_make_material_atlas_texel_centers(self):
+        # With align_corners=False, uvs at texel centers give exactly those
+        # texels, and uvs at the image edges give the edge texels.
+        image = torch.rand(2, 2, 3)
+        for u, v in ((0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.0, 0.0), (1.0, 1.0)):
+            faces_verts_uvs = torch.tensor([[u, v]]).expand(1, 3, 2)
+            atlas = make_material_atlas(image, faces_verts_uvs, 2)
+            expected = image[min(int(v * 2), 1), min(int(u * 2), 1)]
+            self.assertClose(atlas, expected.expand(1, 2, 2, 3), atol=1e-6)
 
     def test_load_mtl_noload(self):
         obj_filename = "cow_mesh/cow.obj"

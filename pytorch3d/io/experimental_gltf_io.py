@@ -211,7 +211,8 @@ def _make_node_transform(node: Dict[str, Any]) -> Transform3d:
 
 
 class _GLTFLoader:
-    def __init__(self, stream: BinaryIO) -> None:
+    def __init__(self, stream: BinaryIO, texture_align_corners: bool = False) -> None:
+        self._texture_align_corners = texture_align_corners
         self._json_data = None
         # Map from buffer index to (decoded) binary data
         self._binary_data = {}
@@ -430,6 +431,7 @@ class _GLTFLoader:
                 maps=[map],  # alpha channel ignored
                 faces_uvs=[faces_uvs],
                 verts_uvs=[verts_uvs],
+                align_corners=self._texture_align_corners,
             )
             return texture
 
@@ -527,6 +529,7 @@ def load_meshes(
     path: PathOrStr,
     path_manager: PathManager,
     include_textures: bool = True,
+    texture_align_corners: bool = False,
 ) -> List[Tuple[Optional[str], Meshes]]:
     """
     Loads all the meshes from the default scene in the given GLB file.
@@ -536,6 +539,10 @@ def load_meshes(
         path: path to read from
         path_manager: PathManager object for interpreting the path
         include_textures: whether to load textures
+        texture_align_corners: `align_corners` for the `TexturesUV` created.
+            The default, False, puts uv values 0 and 1 at the outer edges of the
+            texture image, as glTF intends. True gives the behavior of PyTorch3D
+            before this option was added.
 
     Returns:
         List of (name, mesh) pairs, where the name is the optional name property
@@ -543,7 +550,7 @@ def load_meshes(
             object containing one mesh.
     """
     with _open_file(path, path_manager, "rb") as f:
-        loader = _GLTFLoader(cast(BinaryIO, f))
+        loader = _GLTFLoader(cast(BinaryIO, f), texture_align_corners)
     names_meshes_list = loader.load(include_textures=include_textures)
     return names_meshes_list
 
@@ -834,6 +841,7 @@ class MeshGlbFormat(MeshFormatInterpreter):
         include_textures: bool,
         device,
         path_manager: PathManager,
+        texture_align_corners: bool = False,
         **kwargs,
     ) -> Optional[Meshes]:
         if not endswith(path, self.known_suffixes):
@@ -843,6 +851,7 @@ class MeshGlbFormat(MeshFormatInterpreter):
             path=path,
             path_manager=path_manager,
             include_textures=include_textures,
+            texture_align_corners=texture_align_corners,
         )
 
         meshes_list = [mesh for name, mesh in names_meshes_list]

@@ -29,6 +29,7 @@ def make_mesh_texture_atlas(
     verts_uvs: torch.Tensor,
     texture_size: int,
     texture_wrap: Optional[str],
+    align_corners: bool = False,
 ) -> torch.Tensor:
     """
     Given properties for materials defined in the .mtl file, and the face texture uv
@@ -51,6 +52,7 @@ def make_mesh_texture_atlas(
             If `texture_wrap="repeat"` for uv values outside the range [0, 1] the integer part
             is ignored and a repeating pattern is formed.
             If `texture_wrap="clamp"` the values are clamped to the range [0, 1].
+        align_corners: as for `make_material_atlas`.
             If None, do nothing.
 
     Returns:
@@ -132,13 +134,18 @@ def make_mesh_texture_atlas(
         # by the diffuse material color (i.e. use *= as the atlas has
         # been initialized to the diffuse color)?. This is
         # not being done in SoftRas.
-        atlas[faces_material_ind, :, :] = make_material_atlas(image, uvs_subset, R)
+        atlas[faces_material_ind, :, :] = make_material_atlas(
+            image, uvs_subset, R, align_corners=align_corners
+        )
 
     return atlas
 
 
 def make_material_atlas(
-    image: torch.Tensor, faces_verts_uvs: torch.Tensor, texture_size: int
+    image: torch.Tensor,
+    faces_verts_uvs: torch.Tensor,
+    texture_size: int,
+    align_corners: bool = False,
 ) -> torch.Tensor:
     r"""
     Given a single texture image and the uv coordinates for all the
@@ -263,6 +270,9 @@ def make_material_atlas(
         image: FloatTensor of shape (H, W, 3)
         faces_verts_uvs: uv coordinates for each vertex in each face  (F, 3, 2)
         texture_size: int
+        align_corners: whether uv values 0 and 1 are at the centers of the edge
+            pixels of the image (True, as in SoftRas) or at its outer edges
+            (False, the usual meaning in .obj files).
 
     Returns:
         atlas: a FloatTensor of shape (F, texture_size, texture_size, 3) giving a
@@ -302,7 +312,7 @@ def make_material_atlas(
 
     # bi-linearly interpolate the textures from the images
     # using the uv coordinates given by uv_pos.
-    textures = _bilinear_interpolation_grid_sample(image, uv_pos)
+    textures = _bilinear_interpolation_grid_sample(image, uv_pos, align_corners)
 
     return textures
 
@@ -366,7 +376,7 @@ def _bilinear_interpolation_vectorized(
 
 
 def _bilinear_interpolation_grid_sample(
-    image: torch.Tensor, grid: torch.Tensor
+    image: torch.Tensor, grid: torch.Tensor, align_corners: bool = False
 ) -> torch.Tensor:
     """
     Bi linearly interpolate the image using the uv positions in the flow-field
@@ -382,6 +392,8 @@ def _bilinear_interpolation_grid_sample(
         grid: FloatTensor of shape (N, R, R, 2) giving the pixel locations of the
             points at which to sample a value in the image. The grid values must
             be in the range [0, 1]. u is the x direction and v is the y direction.
+        align_corners: as for grid_sample. True matches the output of the SoftRas
+            cuda kernel for bilinear sampling.
 
     Returns:
         out: FloatTensor of shape (N, H, W, D) giving the interpolated
@@ -392,9 +404,15 @@ def _bilinear_interpolation_grid_sample(
     # convert [0, 1] to the range [-1, 1] expected by grid_sample.
     grid = grid * 2.0 - 1.0
     image = image.permute(2, 0, 1)[None, ...].expand(N, -1, -1, -1)  # (N, 3, H, W)
-    # Align_corners has to be set to True to match the output of the SoftRas
-    # cuda kernel for bilinear sampling.
-    out = F.grid_sample(image, grid, mode="bilinear", align_corners=True)
+    # With align_corners=False, uvs within half a texel of the edges reach the
+    # padding, which should repeat the edge texels rather than fade to black.
+    out = F.grid_sample(
+        image,
+        grid,
+        mode="bilinear",
+        align_corners=align_corners,
+        padding_mode="zeros" if align_corners else "border",
+    )
     return out.permute(0, 2, 3, 1)
 
 

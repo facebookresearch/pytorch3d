@@ -1271,6 +1271,7 @@ class TestRenderMeshes(TestCaseMixin, unittest.TestCase):
             create_texture_atlas=True,
             texture_atlas_size=8,
             texture_wrap=None,
+            texture_align_corners=True,
         )
         atlas = aux.texture_atlas
         mesh = Meshes(
@@ -1757,7 +1758,9 @@ class TestRenderMeshes(TestCaseMixin, unittest.TestCase):
         """
         device = torch.device("cuda:0")
         obj_filename = os.path.join(DATA_DIR, "missing_usemtl/cow.obj")
-        mesh = load_objs_as_meshes([obj_filename], device=device)
+        mesh = load_objs_as_meshes(
+            [obj_filename], device=device, texture_align_corners=True
+        )
         R, T = look_at_view_transform(2.7, 0, 180)
         radial_params = torch.tensor([[-1.0, 1.0, 1.0, 0.0, 0.0, -1.0]])
         tangential_params = torch.tensor([[0.5, 0.5]])

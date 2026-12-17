@@ -8,6 +8,8 @@ import os.path
 import unittest
 from io import BytesIO
 from math import radians
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import torch
@@ -205,15 +207,12 @@ class TestMeshGltfIO(TestCaseMixin, unittest.TestCase):
         device = torch.device("cuda:0")
         mesh = _load(glb, device=device)
 
-        # save the mesh to a glb file
-        glb_reload = DATA_DIR / "cow_write.glb"
-        _write(mesh, glb_reload)
-
-        # load again
-        self.assertTrue(glb_reload.is_file())
-        device = torch.device("cuda:0")
-        mesh_reload = _load(glb_reload, device=device)
-        glb_reload.unlink()
+        # save the mesh to a glb file and load it again
+        with TemporaryDirectory() as temp_dir:
+            glb_reload = Path(temp_dir) / "cow_write.glb"
+            _write(mesh, glb_reload)
+            self.assertTrue(glb_reload.is_file())
+            mesh_reload = _load(glb_reload, device=device)
 
         # assertions
         self.assertEqual(mesh_reload.faces_packed().shape, (5856, 3))
@@ -241,13 +240,11 @@ class TestMeshGltfIO(TestCaseMixin, unittest.TestCase):
         save the ico_sphere mesh in a glb file
         """
         ico_sphere_mesh = ico_sphere(level=3)
-        glb = DATA_DIR / "ico_sphere.glb"
-        _write(ico_sphere_mesh, glb)
-
-        # reload the ico_sphere
         device = torch.device("cuda:0")
-        mesh_reload = _load(glb, device=device, include_textures=False)
-        glb.unlink()
+        with TemporaryDirectory() as temp_dir:
+            glb = Path(temp_dir) / "ico_sphere.glb"
+            _write(ico_sphere_mesh, glb)
+            mesh_reload = _load(glb, device=device, include_textures=False)
 
         self.assertClose(
             ico_sphere_mesh.verts_padded().cpu(),

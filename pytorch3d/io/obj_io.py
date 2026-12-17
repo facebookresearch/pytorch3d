@@ -83,6 +83,7 @@ def load_obj(
     texture_wrap: Optional[str] = "repeat",
     device: Device = "cpu",
     path_manager: Optional[PathManager] = None,
+    texture_align_corners: bool = False,
 ):
     """
     Load a mesh from a .obj file and optionally textures from a .mtl file.
@@ -155,6 +156,14 @@ def load_obj(
             If None, then there is no transformation of the texture values.
         device: Device (as str or torch.device) on which to return the new tensors.
         path_manager: optionally a PathManager object to interpret paths.
+        texture_align_corners: `align_corners` for interpreting the texture
+            coordinates: the value given to the created `TexturesUV` by
+            `load_objs_as_meshes`, and the convention for sampling the
+            texture atlas.
+            The default, False, is how these files are usually meant, with uv
+            values 0 and 1 at the outer edges of the texture image. True gives
+            the behavior of PyTorch3D before this option was added, which matches
+            SoftRas.
 
     Returns:
         6-element tuple containing
@@ -233,6 +242,7 @@ def load_obj(
             texture_wrap=texture_wrap,
             path_manager=path_manager,
             device=device,
+            texture_align_corners=texture_align_corners,
         )
 
 
@@ -244,6 +254,7 @@ def load_objs_as_meshes(
     texture_atlas_size: int = 4,
     texture_wrap: Optional[str] = "repeat",
     path_manager: Optional[PathManager] = None,
+    texture_align_corners: bool = False,
 ):
     """
     Load meshes from a list of .obj files using the load_obj function, and
@@ -259,6 +270,7 @@ def load_objs_as_meshes(
         load_textures: Boolean indicating whether material files are loaded
         create_texture_atlas, texture_atlas_size, texture_wrap: as for load_obj.
         path_manager: optionally a PathManager object to interpret paths.
+        texture_align_corners: as for load_obj.
 
     Returns:
         New Meshes object.
@@ -272,6 +284,7 @@ def load_objs_as_meshes(
             texture_atlas_size=texture_atlas_size,
             texture_wrap=texture_wrap,
             path_manager=path_manager,
+            texture_align_corners=texture_align_corners,
         )
         tex = None
         if create_texture_atlas:
@@ -285,7 +298,10 @@ def load_objs_as_meshes(
                 faces_uvs = faces.textures_idx.to(device)  # (F, 3)
                 image = list(tex_maps.values())[0].to(device)[None]
                 tex = TexturesUV(
-                    verts_uvs=[verts_uvs], faces_uvs=[faces_uvs], maps=image
+                    verts_uvs=[verts_uvs],
+                    faces_uvs=[faces_uvs],
+                    maps=image,
+                    align_corners=texture_align_corners,
                 )
 
         mesh = Meshes(
@@ -310,6 +326,7 @@ class MeshObjFormat(MeshFormatInterpreter):
         create_texture_atlas: bool = False,
         texture_atlas_size: int = 4,
         texture_wrap: Optional[str] = "repeat",
+        texture_align_corners: bool = False,
         **kwargs,
     ) -> Optional[Meshes]:
         if not endswith(path, self.known_suffixes):
@@ -322,6 +339,7 @@ class MeshObjFormat(MeshFormatInterpreter):
             texture_atlas_size=texture_atlas_size,
             texture_wrap=texture_wrap,
             path_manager=path_manager,
+            texture_align_corners=texture_align_corners,
         )
         return mesh
 
@@ -571,6 +589,7 @@ def _load_obj(
     texture_wrap: Optional[str] = "repeat",
     path_manager: PathManager,
     device: Device = "cpu",
+    texture_align_corners: bool = False,
 ):
     """
     Load a mesh from a file-like object. See load_obj function more details.
@@ -666,6 +685,7 @@ def _load_obj(
             verts_uvs,
             texture_atlas_size,
             texture_wrap,
+            align_corners=texture_align_corners,
         )
 
     faces = _Faces(

@@ -1385,8 +1385,15 @@ class MeshPlyFormat(MeshFormatInterpreter):
         include_textures: bool,
         device,
         path_manager: PathManager,
+        texture_align_corners: bool = False,
         **kwargs,
     ) -> Optional[Meshes]:
+        """
+        texture_align_corners: `align_corners` for the `TexturesUV` created if the
+            file has texture coordinates. The default, False, puts uv values 0
+            and 1 at the outer edges of the texture image. True gives the
+            behavior of PyTorch3D before this option was added.
+        """
         if not endswith(path, self.known_suffixes):
             return None
 
@@ -1416,6 +1423,7 @@ class MeshPlyFormat(MeshFormatInterpreter):
                         [texture_map.to(device)],
                         [faces.to(device)],
                         [data.verts_texture_uvs.to(device)],
+                        align_corners=texture_align_corners,
                     )
 
         verts_normals = None
