@@ -1286,8 +1286,7 @@ class TexturesUV(TexturesBase):
                 .permute(0, 3, 1, 2, 4)
             )  # N x H_out x W_out x K x 1
 
-            # Normalize between -1 and 1 with M (number of maps)
-            pixel_to_map_ids = (2.0 * pixel_to_map_ids.float() / float(M - 1)) - 1
+            pixel_to_map_ids = self._map_ids_to_grid_coords(pixel_to_map_ids, M)
             pixel_uvs = pixel_uvs.permute(0, 3, 1, 2, 4)
             pixel_uvs = torch.lerp(
                 pixel_uvs.new_tensor([-1.0, 1.0]),
@@ -1349,7 +1348,7 @@ class TexturesUV(TexturesBase):
             texture_maps = texture_maps.permute(0, 4, 1, 2, 3)
             # expand maps_ids to (N, F, 3, 1)
             maps_ids_padded = maps_ids_padded[:, :, None, None].expand(-1, -1, 3, -1)
-            maps_ids_padded = (2.0 * maps_ids_padded.float() / float(M - 1)) - 1.0
+            maps_ids_padded = self._map_ids_to_grid_coords(maps_ids_padded, M)
 
             # (N, F, 3, 2+1) -> (N, 1, F, 3, 3)
             faces_verts_uvs = torch.cat(
@@ -1372,6 +1371,15 @@ class TexturesUV(TexturesBase):
             textures, split_size=self._num_faces_per_mesh
         )  # list of N {Fix3xC} tensors
         return list_to_packed(textures)[0]
+
+    def _map_ids_to_grid_coords(self, map_ids: torch.Tensor, M: int) -> torch.Tensor:
+        """
+        Convert indices into the M maps to grid_sample coordinates in [-1, 1]
+        which hit the centers of those maps, given self.align_corners.
+        """
+        if self.align_corners:
+            return 2.0 * map_ids.float() / max(M - 1, 1) - 1.0
+        return (2.0 * map_ids.float() + 1.0) / M - 1.0
 
     def join_batch(self, textures: List["TexturesUV"]) -> "TexturesUV":
         """
@@ -1625,24 +1633,13 @@ class TexturesUV(TexturesBase):
             raise ValueError(
                 "This function only supports plotting textures for one mesh."
             )
-        texture_image = self.maps_padded()
-        verts_uvs = self.verts_uvs_list()[index][None]
-        _, H, W, _3 = texture_image.shape
-        coord1 = torch.arange(W).expand(H, W)
-        coord2 = torch.arange(H)[:, None].expand(H, W)
-        coords = torch.stack([coord1, coord2])[None]
-        with torch.no_grad():
-            # Get xy cartesian coordinates based on the uv coordinates
-            centers = F.grid_sample(
-                torch.flip(coords.to(texture_image), [2]),
-                # Convert from [0, 1] -> [-1, 1] range expected by grid sample
-                verts_uvs[:, None] * 2.0 - 1,
-                mode=self.sampling_mode,
-                align_corners=self.align_corners,
-                padding_mode=self.padding_mode,
-            ).cpu()
-            centers = centers[0, :, 0].T
-        return centers
+        _, H, W, _3 = self.maps_padded().shape
+        u, v = self.verts_uvs_list()[index].detach().cpu().unbind(-1)
+        if self.align_corners:
+            x, y = u * (W - 1), (1 - v) * (H - 1)
+        else:
+            x, y = u * W - 0.5, (1 - v) * H - 0.5
+        return torch.stack([x, y], dim=-1)
 
     def check_shapes(
         self, batch_size: int, max_num_verts: int, max_num_faces: int

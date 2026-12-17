@@ -6,6 +6,7 @@
 
 
 import unittest
+from itertools import product
 
 import torch
 import torch.nn.functional as F
@@ -661,6 +662,54 @@ class TestTexturesUV(TestCaseMixin, unittest.TestCase):
             )
             self.assertTrue(torch.allclose(texels.squeeze(), expected_out.squeeze()))
 
+    def test_sample_textures_uv_multiple_maps(self):
+        # Each map is a different constant color, so the sampled color shows
+        # which map was used. The uvs stay away from the edges of the maps,
+        # so that padding only matters in the map dimension.
+        F_, V = 4, 5
+        verts_uvs = torch.rand((1, V, 2)) * 0.6 + 0.2
+        faces_uvs = torch.randint(0, V, (1, F_, 3))
+        barycentric_coords = torch.rand((1, 1, F_, 1, 3)).softmax(dim=-1)
+        pix_to_face = torch.arange(F_).view(1, 1, F_, 1)
+        fragments = Fragments(
+            pix_to_face=pix_to_face,
+            bary_coords=barycentric_coords,
+            zbuf=pix_to_face,
+            dists=pix_to_face,
+        )
+        for M, align_corners, padding_mode, sampling_mode in product(
+            (1, 2, 4),
+            (True, False),
+            ("zeros", "border"),
+            ("bilinear", "nearest"),
+        ):
+            with self.subTest(
+                M=M,
+                align_corners=align_corners,
+                padding_mode=padding_mode,
+                sampling_mode=sampling_mode,
+            ):
+                colors = torch.rand((M, 3)) + 0.5
+                maps = colors[None, :, None, None, :].expand(1, M, 6, 7, 3)
+                maps_ids = torch.arange(F_)[None] % M
+                tex = TexturesUV(
+                    maps=maps,
+                    faces_uvs=faces_uvs,
+                    verts_uvs=verts_uvs,
+                    maps_ids=maps_ids,
+                    align_corners=align_corners,
+                    padding_mode=padding_mode,
+                    sampling_mode=sampling_mode,
+                )
+                expected = colors[maps_ids[0]]
+                texels = tex.sample_textures(fragments)
+                self.assertClose(texels[0, 0, :, 0], expected, atol=1e-5)
+                self.assertClose(
+                    tex.faces_verts_textures_packed(),
+                    expected[:, None].expand(F_, 3, 3),
+                    atol=1e-5,
+                )
+
     def test_textures_uv_init_fail(self):
         # Maps has wrong shape
         with self.assertRaisesRegex(ValueError, "maps"):
@@ -1134,6 +1183,23 @@ class TestTexturesUV(TestCaseMixin, unittest.TestCase):
 
         expected = torch.FloatTensor([[32, 224], [64, 96], [64, 128]])
         self.assertClose(tex.centers_for_image(0), expected)
+
+    def test_centers_for_image_align_corners_false(self):
+        maps = torch.rand(size=(1, 257, 129, 3))
+        verts_uvs = torch.FloatTensor([[[0.25, 0.125], [0.0, 0.0], [1.0, 1.0]]])
+        faces_uvs = torch.zeros(size=(1, 0, 3), dtype=torch.int64)
+        for padding_mode in ("zeros", "border"):
+            tex = TexturesUV(
+                maps=maps,
+                faces_uvs=faces_uvs,
+                verts_uvs=verts_uvs,
+                align_corners=False,
+                padding_mode=padding_mode,
+            )
+            expected = torch.FloatTensor(
+                [[31.75, 224.375], [-0.5, 256.5], [128.5, -0.5]]
+            )
+            self.assertClose(tex.centers_for_image(0), expected)
 
     def test_sample_textures_error(self):
         N = 1
