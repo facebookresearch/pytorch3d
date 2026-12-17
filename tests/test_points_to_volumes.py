@@ -403,6 +403,67 @@ class TestPointsToVolumes(TestCaseMixin, unittest.TestCase):
         self.assertConstant(volumes2.densities().sum([2, 3, 4]) / P, 1, atol=1e-5)
         self.assertConstant(volumes2.features().sum([2, 3, 4]) / P, 0.5, atol=0.03)
 
+    def test_python_matches_cpp(self):
+        D, H, W, C, P = 4, 5, 6, 2, 200
+        grid_sizes = torch.tensor([[4, 5, 6], [3, 4, 5]])
+        points = torch.rand(2, P, 3) * 2 - 1
+        # Half the points are within half a voxel of a corner of the volume.
+        sign = torch.randint(0, 2, (2, P // 2, 3)) * 2 - 1
+        points[:, : P // 2] = sign * (1 - torch.rand(2, P // 2, 3) * 0.1)
+        features = torch.rand(2, P, C)
+        for mode, align_corners in product(("trilinear", "nearest"), (True, False)):
+            with self.subTest(mode=mode, align_corners=align_corners):
+                results = [
+                    add_points_features_to_volume_densities_features(
+                        points,
+                        features,
+                        torch.zeros(2, 1, D, H, W),
+                        torch.zeros(2, C, D, H, W),
+                        mode=mode,
+                        grid_sizes=grid_sizes,
+                        _python=python,
+                        align_corners=align_corners,
+                    )
+                    for python in (True, False)
+                ]
+                for python_result, cpp_result in zip(*results):
+                    self.assertClose(python_result, cpp_result, atol=1e-5)
+
+    def test_nearest_ties_cpu(self):
+        self.nearest_ties(torch.device("cpu"))
+
+    def test_nearest_ties_cuda(self):
+        self.nearest_ties(torch.device("cuda:0"))
+
+    def nearest_ties(self, device):
+        """
+        Points exactly half way between voxel centers, including p=-1 and p=1
+        with align_corners=False, are rounded half to even, as in grid_sample.
+        """
+        for align_corners, G, values in (
+            (True, 5, [-0.75, -0.25, 0.25, 0.75]),
+            (False, 4, [-1.0, -0.5, 0.0, 0.5, 1.0]),
+        ):
+            with self.subTest(align_corners=align_corners):
+                points = torch.tensor(list(product(values, repeat=3)))[None]
+                features = torch.rand(points.shape[:2] + (2,))
+                results = []
+                for python, device_ in ((True, "cpu"), (False, device)):
+                    densities, vol_features = (
+                        add_points_features_to_volume_densities_features(
+                            points.to(device_),
+                            features.to(device_),
+                            torch.zeros(1, 1, G, G, G, device=device_),
+                            torch.zeros(1, 2, G, G, G, device=device_),
+                            mode="nearest",
+                            _python=python,
+                            align_corners=align_corners,
+                        )
+                    )
+                    results.append((densities.cpu(), vol_features.cpu()))
+                for python_result, cpp_result in zip(*results):
+                    self.assertClose(cpp_result, python_result, atol=1e-5)
+
     def _check_volume_slice_color_density(
         self, V, split_dim, interp_mode, clr_gt, slice_type, border=3
     ):

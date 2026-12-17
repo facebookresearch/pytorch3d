@@ -115,12 +115,12 @@ void PointsToVolumesForwardCpu(
 
       if (!splat) {
         // Increment the location nearest the point.
-        long x = std::lround(
-            (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset);
-        long y = std::lround(
-            (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset);
-        long z = std::lround(
-            (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset);
+        long x = static_cast<long>(std::nearbyint(
+            (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset));
+        long y = static_cast<long>(std::nearbyint(
+            (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset));
+        long z = static_cast<long>(std::nearbyint(
+            (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset));
         increment_location(x, y, z, 1);
       } else {
         // There are 8 locations around the point which we need to worry about.
@@ -254,12 +254,12 @@ void PointsToVolumesBackwardCpu(
           };
 
       if (!splat) {
-        long x = std::lround(
-            (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset);
-        long y = std::lround(
-            (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset);
-        long z = std::lround(
-            (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset);
+        long x = static_cast<long>(std::nearbyint(
+            (point[0] + 1) * 0.5 * (grid_size_x - scale_offset) - offset));
+        long y = static_cast<long>(std::nearbyint(
+            (point[1] + 1) * 0.5 * (grid_size_y - scale_offset) - offset));
+        long z = static_cast<long>(std::nearbyint(
+            (point[2] + 1) * 0.5 * (grid_size_z - scale_offset) - offset));
         increment_location(x, y, z, 1);
       } else {
         const float fx =

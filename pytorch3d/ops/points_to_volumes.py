@@ -6,7 +6,7 @@
 
 # pyre-unsafe
 
-from typing import Optional, Tuple, TYPE_CHECKING
+from typing import Optional, Tuple, TYPE_CHECKING, Union
 
 import torch
 from pytorch3d import _C
@@ -395,6 +395,7 @@ def add_points_features_to_volume_densities_features(
             mask=mask,
             # pyre-fixme[6]: For 8th param expected `LongTensor` but got `Tensor`.
             grid_sizes=grid_sizes,
+            align_corners=align_corners,
         )
 
     if mode == "trilinear":
@@ -439,6 +440,7 @@ def _add_points_features_to_volume_densities_features_python(
     min_weight: float,
     mask: Optional[torch.Tensor],
     grid_sizes: torch.LongTensor,
+    align_corners: bool,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """
     Python implementation for add_points_features_to_volume_densities_features.
@@ -471,6 +473,8 @@ def _add_points_features_to_volume_densities_features_python(
             grid_sizes,
             mask=mask,
             min_weight=min_weight,
+            align_corners=align_corners,
+            volume_shape=v_shape,
         )
     elif mode == "nearest":  # nearest neighbor interp
         volume_features, volume_densities = _round_points_to_volumes(
@@ -480,6 +484,8 @@ def _add_points_features_to_volume_densities_features_python(
             volume_features_flatten,
             grid_sizes,
             mask=mask,
+            align_corners=align_corners,
+            volume_shape=v_shape,
         )
     else:
         raise ValueError('No such interpolation mode "%s"' % mode)
@@ -525,6 +531,26 @@ def _check_points_to_volumes_inputs(
         )
 
 
+def _points_to_grid_indices(
+    points_3d: torch.Tensor, grid_sizes_xyz: torch.Tensor, align_corners: bool
+) -> torch.Tensor:
+    sizes = grid_sizes_xyz[:, None].type_as(points_3d)
+    if align_corners:
+        return (points_3d + 1) * 0.5 * (sizes - 1)
+    return (points_3d + 1) * 0.5 * sizes - 0.5
+
+
+def _volume_height_width(
+    grid_sizes: torch.Tensor, volume_shape: Optional[Tuple[int, ...]]
+) -> Tuple[Union[torch.Tensor, int], Union[torch.Tensor, int]]:
+    """
+    The strides for the linearized index into the flattened volumes.
+    """
+    if volume_shape is None:
+        return grid_sizes[:, None, 1:2], grid_sizes[:, None, 2:3]
+    return volume_shape[1], volume_shape[2]
+
+
 def _splat_points_to_volumes(
     points_3d: torch.Tensor,
     points_features: torch.Tensor,
@@ -533,6 +559,8 @@ def _splat_points_to_volumes(
     grid_sizes: torch.LongTensor,
     min_weight: float = 1e-4,
     mask: Optional[torch.Tensor] = None,
+    align_corners: bool = True,
+    volume_shape: Optional[Tuple[int, ...]] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """
     Convert a batch of point clouds to a batch of volumes using trilinear
@@ -560,6 +588,9 @@ def _splat_points_to_volumes(
         mask: A binary mask of shape `(minibatch, N)` determining which 3D points
             are going to be converted to the resulting volume.
             Set to `None` if all points are valid.
+        align_corners: as for grid_sample.
+        volume_shape: The spatial shape `(D, H, W)` of the volumes before
+            flattening, if `grid_sizes` can be smaller than it.
     Returns:
         volume_features: Output volume of shape `(minibatch, D, N_voxels)`.
         volume_densities: Occupancy volume of shape `(minibatch, 1, N_voxels)`
@@ -587,8 +618,9 @@ def _splat_points_to_volumes(
 
     # Convert from points_3d in the range [-1, 1] to
     # indices in the volume grid in the range [0, grid_sizes_xyz-1]
-    points_3d_indices = ((points_3d + 1) * 0.5) * (
-        grid_sizes_xyz[:, None].type_as(points_3d) - 1
+    # (or [-0.5, grid_sizes_xyz-0.5] if not align_corners)
+    points_3d_indices = _points_to_grid_indices(
+        points_3d, grid_sizes_xyz, align_corners
     )
     XYZ = points_3d_indices.floor().long()
     rXYZ = points_3d_indices - XYZ.type_as(points_3d)  # remainder of floor
@@ -601,6 +633,8 @@ def _splat_points_to_volumes(
 
     # get random indices for the purpose of adding out-of-bounds values
     rand_idx = X.new_zeros(X.shape).random_(0, n_voxels)
+
+    height, width = _volume_height_width(grid_sizes, volume_shape)
 
     # iterate over the x, y, z indices of the 8-neighborhood (xdiff, ydiff, zdiff)
     for xdiff in (0, 1):
@@ -628,9 +662,7 @@ def _splat_points_to_volumes(
                 ).long()
 
                 # linearized indices into the volume
-                idx = (Z_ * grid_sizes[:, None, 1:2] + Y_) * grid_sizes[
-                    :, None, 2:3
-                ] + X_
+                idx = (Z_ * height + Y_) * width + X_
 
                 # out-of-bounds features added to a random voxel idx with weight=0.
                 idx_valid = idx * valid + rand_idx * (1 - valid)
@@ -669,6 +701,8 @@ def _round_points_to_volumes(
     volume_features: torch.Tensor,
     grid_sizes: torch.LongTensor,
     mask: Optional[torch.Tensor] = None,
+    align_corners: bool = True,
+    volume_shape: Optional[Tuple[int, ...]] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """
     Convert a batch of point clouds to a batch of volumes using rounding to the
@@ -695,6 +729,9 @@ def _round_points_to_volumes(
         mask: A binary mask of shape `(minibatch, N)` determining which 3D points
             are going to be converted to the resulting volume.
             Set to `None` if all points are valid.
+        align_corners: as for grid_sample.
+        volume_shape: The spatial shape `(D, H, W)` of the volumes before
+            flattening, if `grid_sizes` can be smaller than it.
     Returns:
         volume_features: Output volume of shape `(minibatch, D, N_voxels)`.
         volume_densities: Occupancy volume of shape `(minibatch, 1, N_voxels)`
@@ -719,9 +756,7 @@ def _round_points_to_volumes(
     # round the coordinates to nearest integer
     # grid_sizes is of the form (minibatch, depth-height-width)
     grid_sizes_xyz = grid_sizes[:, [2, 1, 0]]
-    XYZ = ((points_3d.detach() + 1) * 0.5) * (
-        grid_sizes_xyz[:, None].type_as(points_3d) - 1
-    )
+    XYZ = _points_to_grid_indices(points_3d.detach(), grid_sizes_xyz, align_corners)
     XYZ = torch.round(XYZ).long()
 
     # split into separate coordinate vectors
@@ -746,7 +781,8 @@ def _round_points_to_volumes(
     rand_idx = valid.new_zeros(X.shape).random_(0, n_voxels)
 
     # linearized indices into the volume
-    idx = (Z * grid_sizes[:, None, 1:2] + Y) * grid_sizes[:, None, 2:3] + X
+    height, width = _volume_height_width(grid_sizes, volume_shape)
+    idx = (Z * height + Y) * width + X
 
     # out-of-bounds features added to a random voxel idx with weight=0.
     idx_valid = idx * valid + rand_idx * (1 - valid)
