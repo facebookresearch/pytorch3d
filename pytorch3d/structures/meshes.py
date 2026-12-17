@@ -1680,7 +1680,7 @@ def join_meshes_as_batch(meshes: List[Meshes], include_textures: bool = True) ->
 
     If the textures are TexturesAtlas then being the same type includes having
     the same resolution. If they are TexturesUV then it includes having the same
-    align_corners and padding_mode.
+    align_corners, padding_mode and sampling_mode.
 
     Args:
         meshes: list of meshes.

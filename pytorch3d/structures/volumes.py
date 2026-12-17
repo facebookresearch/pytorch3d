@@ -10,7 +10,6 @@ import copy
 from typing import List, Optional, Tuple, Union
 
 import torch
-from pytorch3d.common.compat import meshgrid_ij
 from pytorch3d.common.datatypes import Device, make_device
 from pytorch3d.transforms import Scale, Transform3d
 
@@ -75,10 +74,15 @@ class Volumes:
         Local coordinates:
             - Represent the locations of the volume cells in the local coordinate
               frame of the volume.
-            - The center of the voxel indexed with `[·, ·, 0, 0, 0]` in the volume
-              has its 3D local coordinate set to `[-1, -1, -1]`, while the voxel
-              at index `[·, ·, depth_i-1, height_i-1, width_i-1]` has its
+            - If `align_corners=True` (default), the center of the voxel indexed
+              with `[·, ·, 0, 0, 0]` in the volume has its 3D local coordinate set
+              to `[-1, -1, -1]`, while the voxel at index
+              `[·, ·, depth_i-1, height_i-1, width_i-1]` has its
               3D local coordinate set to `[1, 1, 1]`.
+            - If `align_corners=False`, `[-1, -1, -1]` and `[1, 1, 1]` are instead
+              the outer corners of those two voxels, so their centers are half a
+              voxel further in, e.g. at `-1 + 1/width_i` and `1 - 1/width_i`
+              in the first coordinate.
             - The first/second/third coordinate of each of the 3D per-voxel
               XYZ vector denotes the horizontal/vertical/depth-wise position
               respectively. I.e the order of the coordinate dimensions in the
@@ -105,7 +109,9 @@ class Volumes:
                         x_local * (volume_size - 1) * 0.5 * voxel_size
                     ) - volume_translation,
 
-              here `voxel_size` specifies the size of each voxel of the volume,
+              here `voxel_size` specifies the size of each voxel of the volume
+              (if `align_corners=False`, the distance between neighboring voxel
+              centers is `voxel_size * (volume_size - 1) / volume_size`),
               and `volume_translation` is the 3D offset of the central voxel of
               the volume w.r.t. the origin of the world coordinate frame.
               Both `voxel_size` and `volume_translation` are specified in
@@ -119,8 +125,8 @@ class Volumes:
                     ) / (volume_size - 1)
 
             - For a trivial volume with `volume_translation==[0, 0, 0]`
-              with `voxel_size=-1`, `x_world` would range
-              from -(volume_size-1)/2` to `+(volume_size-1)/2`.
+              with `voxel_size=1`, `x_world` would range
+              from `-(volume_size-1)/2` to `+(volume_size-1)/2`.
 
     Coordinate tensors that denote the locations of each of the volume cells in
     local / world coordinates (with shape `(depth x height x width x 3)`)
@@ -189,9 +195,9 @@ class Volumes:
                 b) a Tensor of shape (3,)
                 c) a Tensor of shape (minibatch, 3)
                 d) a Tensor of shape (1,) (square voxels)
-            **align_corners**: If set (default), the coordinates of the corner voxels are
-                exactly −1 or +1 in the local coordinate system. Otherwise, the coordinates
-                correspond to the centers of the corner voxels. Cf. the namesake argument to
+            **align_corners**: If set (default), the centers of the corner voxels are
+                exactly −1 or +1 in the local coordinate system. Otherwise, −1 and +1
+                are the outer edges of the corner voxels. Cf. the namesake argument to
                 `torch.nn.functional.grid_sample`.
         """
 
@@ -297,6 +303,7 @@ class Volumes:
             # pyre-fixme[16]: `Optional` has no attribute `__getitem__`.
             features=self.features()[index] if self._features is not None else None,
             densities=self.densities()[index],
+            align_corners=self.get_align_corners(),
         )
         # dont forget to update grid_sizes!
         self.locator._copy_transform_and_sizes(new.locator, index=index)
@@ -579,10 +586,15 @@ class VolumeLocator:
         Local coordinates:
             - Represent the locations of the volume cells in the local coordinate
               frame of the volume.
-            - The center of the voxel indexed with `[·, ·, 0, 0, 0]` in the volume
-              has its 3D local coordinate set to `[-1, -1, -1]`, while the voxel
-              at index `[·, ·, depth_i-1, height_i-1, width_i-1]` has its
+            - If `align_corners=True` (default), the center of the voxel indexed
+              with `[·, ·, 0, 0, 0]` in the volume has its 3D local coordinate set
+              to `[-1, -1, -1]`, while the voxel at index
+              `[·, ·, depth_i-1, height_i-1, width_i-1]` has its
               3D local coordinate set to `[1, 1, 1]`.
+            - If `align_corners=False`, `[-1, -1, -1]` and `[1, 1, 1]` are instead
+              the outer corners of those two voxels, so their centers are half a
+              voxel further in, e.g. at `-1 + 1/width_i` and `1 - 1/width_i`
+              in the first coordinate.
             - The first/second/third coordinate of each of the 3D per-voxel
               XYZ vector denotes the horizontal/vertical/depth-wise position
               respectively. I.e the order of the coordinate dimensions in the
@@ -609,7 +621,9 @@ class VolumeLocator:
                         x_local * (volume_size - 1) * 0.5 * voxel_size
                     ) - volume_translation,
 
-              here `voxel_size` specifies the size of each voxel of the volume,
+              here `voxel_size` specifies the size of each voxel of the volume
+              (if `align_corners=False`, the distance between neighboring voxel
+              centers is `voxel_size * (volume_size - 1) / volume_size`),
               and `volume_translation` is the 3D offset of the central voxel of
               the volume w.r.t. the origin of the world coordinate frame.
               Both `voxel_size` and `volume_translation` are specified in
@@ -623,8 +637,8 @@ class VolumeLocator:
                     ) / (volume_size - 1)
 
             - For a trivial volume with `volume_translation==[0, 0, 0]`
-              with `voxel_size=-1`, `x_world` would range
-              from -(volume_size-1)/2` to `+(volume_size-1)/2`.
+              with `voxel_size=1`, `x_world` would range
+              from `-(volume_size-1)/2` to `+(volume_size-1)/2`.
 
     Coordinate tensors that denote the locations of each of the volume cells in
     local / world coordinates (with shape `(depth x height x width x 3)`)
@@ -690,9 +704,9 @@ class VolumeLocator:
             b) a Tensor of shape (3,)
             c) a Tensor of shape (minibatch, 3)
             d) a Tensor of shape (1,) (square voxels)
-        **align_corners**: If set (default), the coordinates of the corner voxels are
-            exactly −1 or +1 in the local coordinate system. Otherwise, the coordinates
-            correspond to the centers of the corner voxels. Cf. the namesake argument to
+        **align_corners**: If set (default), the centers of the corner voxels are
+            exactly −1 or +1 in the local coordinate system. Otherwise, −1 and +1
+            are the outer edges of the corner voxels. Cf. the namesake argument to
             `torch.nn.functional.grid_sample`.
         """
         self.device = device
@@ -783,9 +797,11 @@ class VolumeLocator:
         # x_world = (
         #       x_local * (volume_size - 1) * 0.5 * voxel_size
         #   ) - volume_translation
+        # except that an axis of size 1 is scaled like one of size 2, so that
+        # the transform stays invertible.
 
         local_to_world_transform = Scale(
-            (volume_size_xyz - 1) * voxel_size * 0.5, device=self.device
+            (volume_size_xyz - 1).clamp(min=1) * voxel_size * 0.5, device=self.device
         ).translate(-volume_translation)
 
         return local_to_world_transform
@@ -825,43 +841,26 @@ class VolumeLocator:
         """
 
         ba, (de, he, wi) = self._batch_size, self._resolution
-        grid_sizes = self.get_grid_sizes()
+        grid_sizes = self.get_grid_sizes().float().to(self.device)
 
-        # generate coordinate axes
-        def corner_coord_adjustment(r):
-            return 0.0 if self._align_corners else 1.0 / r
+        def axis_coords(padded_size: int, sizes: torch.Tensor) -> torch.Tensor:
+            # The local coordinate of index i along an axis of each volume,
+            # which has size `sizes[b]` and is padded to `padded_size`.
+            i = torch.arange(padded_size, dtype=torch.float32, device=self.device)
+            sizes = sizes[:, None]
+            if self._align_corners:
+                coords = 2 * i / (sizes - 1).clamp(min=1) - 1
+                return torch.where(sizes > 1, coords, torch.zeros_like(coords))
+            return (2 * i + 1) / sizes - 1
 
-        vol_axes = [
-            torch.linspace(
-                -1.0 + corner_coord_adjustment(r),
-                1.0 - corner_coord_adjustment(r),
-                r,
-                dtype=torch.float32,
-                device=self.device,
-            )
-            for r in (de, he, wi)
-        ]
-
-        # generate per-coord meshgrids
-        Z, Y, X = meshgrid_ij(vol_axes)
+        shape = (ba, de, he, wi)
+        Z = axis_coords(de, grid_sizes[:, 0])[:, :, None, None].expand(shape)
+        Y = axis_coords(he, grid_sizes[:, 1])[:, None, :, None].expand(shape)
+        X = axis_coords(wi, grid_sizes[:, 2])[:, None, None, :].expand(shape)
 
         # stack the coord grids ... this order matches the coordinate convention
         # of torch.nn.grid_sample
-        vol_coords_local = torch.stack((X, Y, Z), dim=3)[None].repeat(ba, 1, 1, 1, 1)
-
-        # get grid sizes relative to the maximal volume size
-        grid_sizes_relative = (
-            torch.tensor([[de, he, wi]], device=grid_sizes.device, dtype=torch.float32)
-            - 1
-        ) / (grid_sizes - 1).float()
-
-        if (grid_sizes_relative != 1.0).any():
-            # if any of the relative sizes != 1.0, adjust the grid
-            grid_sizes_relative_reshape = grid_sizes_relative[:, [2, 1, 0]][
-                :, None, None, None
-            ]
-            vol_coords_local *= grid_sizes_relative_reshape
-            vol_coords_local += grid_sizes_relative_reshape - 1
+        vol_coords_local = torch.stack((X, Y, Z), dim=4)
 
         if world_coordinates:
             vol_coords = self.local_to_world_coords(vol_coords_local)

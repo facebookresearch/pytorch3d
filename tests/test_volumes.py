@@ -11,6 +11,7 @@ import unittest
 
 import numpy as np
 import torch
+from pytorch3d.renderer import RayBundle, VolumeSampler
 from pytorch3d.structures.volumes import VolumeLocator, Volumes
 from pytorch3d.transforms import Scale
 
@@ -58,6 +59,133 @@ class TestVolumes(TestCaseMixin, unittest.TestCase):
             )
             if selected.features() is not None:
                 self.assertClose(selected.features()[selectedIdx], v.features()[index])
+
+    def test_get_item_align_corners(self):
+        densities = torch.rand(3, 1, 4, 5, 6)
+        for align_corners in (True, False):
+            v = Volumes(
+                densities=densities,
+                voxel_size=0.3,
+                volume_translation=(0.1, 0.2, 0.3),
+                align_corners=align_corners,
+            )
+            for index in (1, slice(0, 2), [0, 2], torch.tensor([True, False, True])):
+                v_selected = v[index]
+                self.assertEqual(v_selected.get_align_corners(), align_corners)
+                for world in (False, True):
+                    self.assertClose(
+                        v_selected.get_coord_grid(world_coordinates=world),
+                        v.get_coord_grid(world_coordinates=world)[index].view(
+                            -1, 4, 5, 6, 3
+                        ),
+                    )
+
+    def test_mixed_sizes(self):
+        """
+        Each volume in a batch of different sizes, including one with an axis
+        of size 1, has the same coordinates as when it is on its own, and
+        sampling at its voxel centers gives its voxel values.
+        """
+        sizes = [(4, 5, 6), (2, 3, 4), (1, 5, 3)]
+        densities = [torch.rand(1, *size) for size in sizes]
+        features = [torch.rand(2, *size) for size in sizes]
+        kwargs = {"voxel_size": 0.3, "volume_translation": (0.1, 0.2, 0.3)}
+        for align_corners in (True, False):
+            with self.subTest(align_corners=align_corners):
+                v = Volumes(
+                    densities=densities,
+                    features=features,
+                    align_corners=align_corners,
+                    **kwargs,
+                )
+                centers = []
+                for b, (D, H, W) in enumerate(sizes):
+                    v_single = Volumes(
+                        densities=densities[b : b + 1],
+                        align_corners=align_corners,
+                        **kwargs,
+                    )
+                    for world in (False, True):
+                        expected = v_single.get_coord_grid(world_coordinates=world)
+                        self.assertTrue(torch.isfinite(expected).all())
+                        grid = v.get_coord_grid(world_coordinates=world)
+                        self.assertClose(grid[b : b + 1, :D, :H, :W], expected)
+                    centers.append(expected.view(-1, 3))
+
+                n_points = max(len(c) for c in centers)
+                origins = torch.stack(
+                    [c[torch.arange(n_points) % len(c)] for c in centers]
+                )
+                ray_bundle = RayBundle(
+                    origins=origins,
+                    directions=torch.ones_like(origins),
+                    lengths=torch.zeros(len(sizes), n_points, 1),
+                    xys=torch.zeros(len(sizes), n_points, 2),
+                )
+                sampled_densities, sampled_features = VolumeSampler(v)(ray_bundle)
+                for b, center in enumerate(centers):
+                    n = len(center)
+                    self.assertClose(
+                        sampled_densities[b, :n, 0],
+                        densities[b].view(1, n).T,
+                        atol=1e-5,
+                    )
+                    self.assertClose(
+                        sampled_features[b, :n, 0],
+                        features[b].view(2, n).T,
+                        atol=1e-5,
+                    )
+
+    def test_mixed_sizes_padding_modes(self):
+        """
+        In a batch of different sizes, sampling inside and outside each volume
+        gives the same as sampling it on its own, for each padding mode.
+        """
+        sizes = [(4, 5, 6), (2, 3, 4), (1, 5, 3)]
+        densities = [torch.rand(1, *size) for size in sizes]
+        kwargs = {"voxel_size": 0.3, "volume_translation": (0.1, 0.2, 0.3)}
+        points_local = torch.rand(len(sizes), 50, 3) * 5 - 2.5
+
+        def sample(volumes, origins, **sampler_kwargs):
+            ray_bundle = RayBundle(
+                origins=origins,
+                directions=torch.ones_like(origins),
+                lengths=torch.zeros(*origins.shape[:2], 1),
+                xys=torch.zeros(*origins.shape[:2], 2),
+            )
+            return VolumeSampler(volumes, **sampler_kwargs)(ray_bundle)[0]
+
+        for align_corners, padding_mode, sample_mode in itertools.product(
+            (True, False), ("zeros", "border", "reflection"), ("bilinear", "nearest")
+        ):
+            with self.subTest(
+                align_corners=align_corners,
+                padding_mode=padding_mode,
+                sample_mode=sample_mode,
+            ):
+                singles = [
+                    Volumes(
+                        densities=densities[b : b + 1],
+                        align_corners=align_corners,
+                        **kwargs,
+                    )
+                    for b in range(len(sizes))
+                ]
+                origins = torch.cat(
+                    [
+                        v.local_to_world_coords(points_local[b : b + 1])
+                        for b, v in enumerate(singles)
+                    ]
+                )
+
+                batch = Volumes(
+                    densities=densities, align_corners=align_corners, **kwargs
+                )
+                modes = {"sample_mode": sample_mode, "padding_mode": padding_mode}
+                sampled = sample(batch, origins, **modes)
+                for b, v in enumerate(singles):
+                    expected = sample(v, origins[b : b + 1], **modes)
+                    self.assertClose(sampled[b : b + 1], expected, atol=1e-5)
 
     def test_get_item(
         self,

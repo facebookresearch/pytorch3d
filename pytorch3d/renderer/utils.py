@@ -375,7 +375,10 @@ def ndc_grid_sample(
             2D locations at which `input` is sampled.
             See [1] for a detailed description of the NDC coordinates.
         align_corners: Forwarded to the `torch.nn.functional.grid_sample`
-            call. See its docstring.
+            call. See its docstring. Keep the default (False) for `grid_ndc` in
+            the PyTorch3D NDC convention: then the NDC location of the center of
+            a pixel samples exactly that pixel, while True shifts the samples by
+            up to half a pixel.
         grid_sample_kwargs: Additional arguments forwarded to the
             `torch.nn.functional.grid_sample` call. See the corresponding
             docstring for a listing of the corresponding arguments.

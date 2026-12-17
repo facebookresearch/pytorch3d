@@ -375,8 +375,12 @@ class VolumeSampler(torch.nn.Module):
         volumes_features = self._volumes.features()
 
         # reshape to a size which grid_sample likes
-        rays_points_local_flat = rays_points_local.view(
-            rays_points_local.shape[0], -1, 1, 1, 3
+        rays_points_local_flat = _local_to_padded_coords(
+            rays_points_local.view(rays_points_local.shape[0], -1, 1, 1, 3),
+            self._volumes.get_grid_sizes(),
+            volumes_densities.shape[2:],
+            self._volumes.get_align_corners(),
+            self._padding_mode,
         )
 
         # run the grid sampler on the volumes densities
@@ -412,3 +416,46 @@ class VolumeSampler(torch.nn.Module):
             )
 
         return rays_densities, rays_features
+
+
+def _local_to_padded_coords(
+    points_local: torch.Tensor,
+    grid_sizes: torch.Tensor,
+    padded_size: Tuple[int, ...],
+    align_corners: bool,
+    padding_mode: str = "zeros",
+) -> torch.Tensor:
+    """
+    Converts points of shape `(minibatch, ..., 3)` from the local coordinates
+    of each volume, whose sizes `grid_sizes` (minibatch, 3) may be smaller than
+    the `(D, H, W)` size of the padded tensor holding them, to coordinates for
+    `grid_sample` on the padded tensor.
+
+    `grid_sample` would apply "border" and "reflection" padding at the edges of
+    the padded tensor, so for smaller volumes they are applied here instead,
+    in the same way as `grid_sample` does.
+    """
+    sizes = grid_sizes[:, [2, 1, 0]].to(points_local)
+    padded = points_local.new_tensor(padded_size)[[2, 1, 0]]
+    if align_corners:
+        scale = (sizes - 1) / (padded - 1).clamp(min=1)
+    else:
+        scale = sizes / padded
+    shape = (scale.shape[0], *([1] * (points_local.dim() - 2)), 3)
+    scale = scale.view(shape)
+    points = points_local
+    if padding_mode in ("border", "reflection"):
+        if padding_mode == "reflection":
+            # Reflect into [-1, 1], i.e. about the centers of the edge voxels if
+            # align_corners, otherwise about their outer faces.
+            points = torch.remainder(points + 1, 4)
+            points = torch.where(points > 2, 4 - points, points) - 1
+        # Clamp to the centers of the edge voxels.
+        if align_corners:
+            points = points.clamp(-1, 1)
+        else:
+            limit = ((sizes - 1) / sizes).view(shape)
+            points = torch.maximum(torch.minimum(points, limit), -limit)
+        points = torch.where(scale == 1, points_local, points)
+    # Points are unchanged where scale is 1, i.e. where there is no padding.
+    return points * scale + (scale - 1)

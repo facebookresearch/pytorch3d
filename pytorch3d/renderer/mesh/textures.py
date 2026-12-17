@@ -741,11 +741,12 @@ class TexturesUV(TexturesBase):
                     shape (M, H, W, C)).
                     Specifically, the color
                     of a vertex V is given by an average of
-                       maps_padded[i, maps_ids[i, f], u, v, :]
+                       maps_padded[i, maps_ids[i, f], v, u, :]
                     over u and v integers adjacent to
                        _verts_uvs_padded[i, _faces_uvs_padded[i, f, 0], :] .
             align_corners: If true, the extreme values 0 and 1 for verts_uvs
                     indicate the centers of the edge pixels in the maps.
+                    If false, they indicate the outer edges of the edge pixels.
             padding_mode: padding mode for outside grid values
                     ("zeros", "border" or "reflection").
             sampling_mode: type of interpolation used to sample the texture.
@@ -774,8 +775,8 @@ class TexturesUV(TexturesBase):
         When align_corners=False, padding_mode even matters for values in
         verts_uvs slightly above 0 or slightly below 1. In this case, the
         padding_mode matters if the first value is outside the interval
-        [0.0005, 0.9995] or if the second is outside the interval
-        [0.005, 0.995].
+        [0.005, 0.995] or if the second is outside the interval
+        [0.0005, 0.9995].
         """
         self.padding_mode = padding_mode
         self.align_corners = align_corners

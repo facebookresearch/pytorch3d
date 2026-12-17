@@ -863,7 +863,9 @@ class VoxelGridModule(Configurable, torch.nn.Module):
         voxel_grid: An instance of `VoxelGridBase`. This is the object which
             this class wraps.
         extents: 3-tuple of a form (width, height, depth), denotes the size of the grid
-            in world units.
+            in world units. If the voxel grid has align_corners=True, this is the
+            distance between the centers of the outermost voxels; if False, between
+            their outer faces.
         translation: 3-tuple of float. The center of the volume in world units as (x, y, z).
         init_std: Parameters are initialized using the gaussian distribution
             with mean=init_mean and std=init_std. Default 0.1
