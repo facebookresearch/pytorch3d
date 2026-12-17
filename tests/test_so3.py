@@ -254,6 +254,10 @@ class TestSO3(TestCaseMixin, unittest.TestCase):
                 # all grad values have to be finite
                 self.assertTrue(torch.isfinite(r.grad).all())
 
+    @unittest.skipIf(
+        not hasattr(getattr(torch, "jit", None), "script"),
+        "torch.jit.script is not available",
+    )
     def test_scriptable(self):
         torch.jit.script(so3_exp_map)
         torch.jit.script(so3_log_map)

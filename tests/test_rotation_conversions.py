@@ -642,6 +642,10 @@ class TestRotationConversion(TestCaseMixin, unittest.TestCase):
             torch.matmul(r, r.permute(0, 2, 1)), torch.eye(3).expand_as(r), atol=1e-6
         )
 
+    @unittest.skipIf(
+        not hasattr(getattr(torch, "jit", None), "script"),
+        "torch.jit.script is not available",
+    )
     def test_scriptable(self):
         torch.jit.script(axis_angle_to_matrix)
         torch.jit.script(axis_angle_to_quaternion)
