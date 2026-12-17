@@ -158,12 +158,15 @@ class NeRFRaysampler(torch.nn.Module):
             max_depth=max_depth,
         )
 
-        # Initialize the Monte Carlo ray sampler.
+        # Initialize the Monte Carlo ray sampler, over the whole image, whose
+        # shorter side spans [-1, 1] in NDC.
+        x_range = image_width / min(image_width, image_height)
+        y_range = image_height / min(image_width, image_height)
         self._mc_raysampler = MonteCarloRaysampler(
-            min_x=-1.0,
-            max_x=1.0,
-            min_y=-1.0,
-            max_y=1.0,
+            min_x=-x_range,
+            max_x=x_range,
+            min_y=-y_range,
+            max_y=y_range,
             n_rays_per_image=n_rays_per_image,
             n_pts_per_ray=n_pts_per_ray,
             min_depth=min_depth,

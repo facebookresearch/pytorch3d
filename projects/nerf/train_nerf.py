@@ -111,7 +111,7 @@ def main(cfg: DictConfig):
 
     # The learning rate scheduling is implemented with LambdaLR PyTorch scheduler.
     lr_scheduler = torch.optim.lr_scheduler.LambdaLR(
-        optimizer, lr_lambda, last_epoch=start_epoch - 1, verbose=False
+        optimizer, lr_lambda, last_epoch=start_epoch - 1
     )
 
     # Initialize the cache for storing variables needed for visualization.
@@ -131,6 +131,7 @@ def main(cfg: DictConfig):
     train_dataset, val_dataset, _ = get_nerf_datasets(
         dataset_name=cfg.data.dataset_name,
         image_size=cfg.data.image_size,
+        world_scale=cfg.data.world_scale,
     )
 
     if cfg.data.precache_rays:

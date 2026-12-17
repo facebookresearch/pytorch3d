@@ -57,6 +57,7 @@ def get_nerf_datasets(
     image_size: Tuple[int, int],
     data_root: str = DEFAULT_DATA_ROOT,
     autodownload: bool = True,
+    world_scale: float = 1.0,
 ) -> Tuple[Dataset, Dataset, Dataset]:
     """
     Obtains the training and validation dataset object for a dataset specified
@@ -67,6 +68,8 @@ def get_nerf_datasets(
         image_size: A tuple (height, width) denoting the sizes of the loaded dataset images.
         data_root: The root folder at which the data is stored.
         autodownload: Auto-download the dataset files in case they are missing.
+        world_scale: Scale the world coordinates by this factor (the camera
+            depth range must be scaled to match).
 
     Returns:
         train_dataset: The training dataset object.
@@ -110,10 +113,12 @@ def get_nerf_datasets(
             mode="bilinear",
         ).permute(0, 2, 3, 1)
 
+    camera_params = _cameras_to_non_square_ndc(train_data["cameras"], image_size)
+    camera_params["T"] = camera_params["T"] * world_scale
     cameras = [
-        PerspectiveCameras(
-            **{k: v[cami][None] for k, v in train_data["cameras"].items()}
-        ).to("cpu")
+        PerspectiveCameras(**{k: v[cami][None] for k, v in camera_params.items()}).to(
+            "cpu"
+        )
         for cami in range(n_cameras)
     ]
 
@@ -130,6 +135,23 @@ def get_nerf_datasets(
     ]
 
     return train_dataset, val_dataset, test_dataset
+
+
+def _cameras_to_non_square_ndc(
+    camera_params: dict, image_size: Tuple[int, int]
+) -> dict:
+    """
+    The camera files give focal lengths and principal points in an older NDC
+    convention, in which both axes of the image span [-1, 1]. In PyTorch3D's
+    NDC, the shorter side spans [-1, 1] and the longer one more, so scale the
+    longer axis accordingly. (This does nothing for square images.)
+    """
+    height, width = image_size
+    scale = torch.tensor([width, height], dtype=torch.float32) / min(width, height)
+    camera_params = dict(camera_params)
+    for key in ("focal_length", "principal_point"):
+        camera_params[key] = camera_params[key] * scale
+    return camera_params
 
 
 def download_data(

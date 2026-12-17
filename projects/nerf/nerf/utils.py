@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import torch
+from pytorch3d.renderer.utils import ndc_grid_sample
 
 
 def calc_mse(x: torch.Tensor, y: torch.Tensor):
@@ -42,18 +43,10 @@ def sample_images_at_mc_locs(
         images_sampled: A tensor of shape `(batch_size, S_1, ..., S_N, 3)`
             containing `target_images` sampled at `sampled_rays_xy`.
     """
-    ba = target_images.shape[0]
-    dim = target_images.shape[-1]
-    spatial_size = sampled_rays_xy.shape[1:-1]
-
-    # The coordinate grid convention for grid_sample has both x and y
-    # directions inverted.
-    xy_sample = -sampled_rays_xy.view(ba, -1, 1, 2).clone()
-
-    images_sampled = torch.nn.functional.grid_sample(
+    images_sampled = ndc_grid_sample(
         target_images.permute(0, 3, 1, 2),
-        xy_sample,
-        align_corners=True,
+        sampled_rays_xy,
+        align_corners=False,
         mode="bilinear",
     )
-    return images_sampled.permute(0, 2, 3, 1).view(ba, *spatial_size, dim)
+    return images_sampled.movedim(1, -1)

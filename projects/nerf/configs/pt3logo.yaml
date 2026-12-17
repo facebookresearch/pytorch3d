@@ -8,6 +8,7 @@ data:
   dataset_name: 'pt3logo'
   image_size: [512, 1024] # [height, width]
   precache_rays: True
+  world_scale: 0.25
 test:
   mode: 'export_video'
   trajectory_type: 'figure_eight'
@@ -31,8 +32,8 @@ raysampler:
   n_pts_per_ray: 64
   n_pts_per_ray_fine: 64
   n_rays_per_image: 1024
-  min_depth: 8.0
-  max_depth: 23.0
+  min_depth: 2.0
+  max_depth: 5.75
   stratified: True
   stratified_test: False
   chunk_size_test: 6000

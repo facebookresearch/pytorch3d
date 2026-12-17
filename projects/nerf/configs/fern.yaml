@@ -8,6 +8,7 @@ data:
   dataset_name: 'fern'
   image_size: [378, 504] # [height, width]
   precache_rays: True
+  world_scale: 1.0
 test:
   mode: 'evaluation'
   trajectory_type: 'figure_eight'

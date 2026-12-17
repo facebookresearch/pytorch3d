@@ -77,11 +77,13 @@ def main(cfg: DictConfig):
         _, _, test_dataset = get_nerf_datasets(
             dataset_name=cfg.data.dataset_name,
             image_size=cfg.data.image_size,
+            world_scale=cfg.data.world_scale,
         )
     elif cfg.test.mode == "export_video":
         train_dataset, _, _ = get_nerf_datasets(
             dataset_name=cfg.data.dataset_name,
             image_size=cfg.data.image_size,
+            world_scale=cfg.data.world_scale,
         )
         test_dataset = generate_eval_video_cameras(
             train_dataset,
