@@ -5,6 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 
+import math
 import unittest
 from typing import Optional, Tuple
 
@@ -823,6 +824,175 @@ class TestVoxelGrids(TestCaseMixin, unittest.TestCase):
                 result,
                 result_cropped,
             )
+
+    def test_crop_local_boundary_align_corners_false(self):
+        resolution = (8, 6, 5)
+        points_min = torch.tensor([-1.0, -1.0 + 0.5 / 6, -0.9])
+        points_max = torch.tensor([0.0, 0.5, 1.0])
+        # Voxel i has its center at local -1 + (2i+1)/G, so we need the voxels
+        # from 0 up to the first with center at or beyond points_max.
+        ranges = [(0, 4), (0, 4), (0, 4)]
+        for cls, kwargs in (
+            (FullResolutionVoxelGrid, {}),
+            (CPFactorizedVoxelGrid, {"n_components": 3}),
+            (VMFactorizedVoxelGrid, {"n_components": 3}),
+        ):
+            with self.subTest(cls.__name__):
+                grid = cls(
+                    n_features=2,
+                    resolution_changes={0: resolution},
+                    align_corners=False,
+                    **kwargs,
+                )
+                params = {
+                    name: torch.randn((1, *shape))
+                    for name, shape in grid.get_shapes(epoch=0).items()
+                }
+                grid_values = grid.values_type(**params)
+                cropped = grid.crop_local(points_min, points_max, grid_values)
+                (x0, x1), (y0, y1), (z0, z1) = ranges
+                if cls is FullResolutionVoxelGrid:
+                    expected = {
+                        "voxel_grid": grid_values.voxel_grid[
+                            :, :, x0 : x1 + 1, y0 : y1 + 1, z0 : z1 + 1
+                        ]
+                    }
+                else:
+                    expected = {
+                        "vector_components_x": grid_values.vector_components_x[
+                            :, :, x0 : x1 + 1
+                        ],
+                        "vector_components_y": grid_values.vector_components_y[
+                            :, :, y0 : y1 + 1
+                        ],
+                        "vector_components_z": grid_values.vector_components_z[
+                            :, :, z0 : z1 + 1
+                        ],
+                    }
+                for name, value in expected.items():
+                    self.assertClose(getattr(cropped, name), value)
+
+    def test_change_resolution_align_corners(self):
+        # Upsampling should not change a field which is linear in the voxel
+        # index, at least between the centers of the original voxels.
+        a = torch.arange(3.0)
+        values = 1 + 2 * a[:, None, None] + 3 * a[None, :, None] + 5 * a[None, None]
+        points = torch.rand((1, 20, 3)) - 0.5
+        for align_corners in (True, False):
+            with self.subTest(align_corners=align_corners):
+                grid = FullResolutionVoxelGrid(
+                    n_features=1,
+                    resolution_changes={0: (3, 3, 3), 1: (7, 7, 7)},
+                    align_corners=align_corners,
+                )
+                grid_values = grid.values_type(voxel_grid=values[None, None])
+                new_grid_values, change = grid.change_resolution(grid_values, epoch=1)
+                self.assertTrue(change)
+                self.assertClose(
+                    grid.evaluate_local(points, new_grid_values),
+                    grid.evaluate_local(points, grid_values),
+                    atol=1e-5,
+                )
+
+    def test_get_grid_points(self):
+        extents = (2.0, 4.0, 6.0)
+        translation = (0.5, -1.0, 2.0)
+        resolution = (4, 3, 5)
+        for align_corners in (True, False):
+            with self.subTest(align_corners=align_corners):
+                cfg = OmegaConf.merge(
+                    get_default_args(VoxelGridModule),
+                    DictConfig(
+                        {
+                            "extents": extents,
+                            "translation": translation,
+                            "voxel_grid_FullResolutionVoxelGrid_args": {
+                                "resolution_changes": {0: resolution},
+                                "align_corners": align_corners,
+                            },
+                        }
+                    ),
+                )
+                grid = VoxelGridModule(**cfg)
+                axes = []
+                for n in resolution:
+                    half = 0 if align_corners else 1 / n
+                    axes.append(torch.linspace(-1 + half, 1 - half, n))
+                local = torch.stack(torch.meshgrid(*axes, indexing="ij"), dim=3)
+                expected = local * torch.tensor(extents) / 2 + torch.tensor(translation)
+                self.assertClose(grid.get_grid_points(epoch=0), expected, atol=1e-6)
+
+    def test_crop_self_keeps_field(self):
+        # A field which is linear in the voxel index should not move when
+        # cropping to a box whose corners are not at voxel centers.
+        resolution = (9, 9, 9)
+        translation = torch.tensor([0.3, -0.2, 0.1])
+        min_point = translation + torch.tensor([-0.62, -0.5, -0.71])
+        max_point = translation + torch.tensor([0.43, 0.6, 0.38])
+        a = torch.arange(9.0)
+        values = 1 + 2 * a[:, None, None] + 3 * a[None, :, None] + 5 * a[None, None]
+        for align_corners in (True, False):
+            with self.subTest(align_corners=align_corners):
+                cfg = OmegaConf.merge(
+                    get_default_args(VoxelGridModule),
+                    DictConfig(
+                        {
+                            "extents": (2.0, 2.0, 2.0),
+                            "translation": tuple(translation.tolist()),
+                            "voxel_grid_FullResolutionVoxelGrid_args": {
+                                "resolution_changes": {0: resolution},
+                                "align_corners": align_corners,
+                            },
+                        }
+                    ),
+                )
+                grid = VoxelGridModule(**cfg)
+                with torch.no_grad():
+                    grid.params["voxel_grid"].copy_(values)
+                # Stay a voxel away from the box's faces, where resampling with
+                # align_corners=False clamps at the kept voxels' outer centers.
+                voxel = 0.25
+                points = (
+                    min_point
+                    + voxel
+                    + torch.rand(30, 3) * (max_point - min_point - 2 * voxel)
+                )
+                before = grid(points)
+                grid.crop_self(min_point, max_point)
+                self.assertEqual(
+                    grid.params["voxel_grid"].shape[-3:], torch.Size(resolution)
+                )
+                self.assertClose(grid(points), before, atol=1e-4)
+
+    def test_crop_self_degenerate(self):
+        # An axis of size 1, and a box beyond a face of the grid, must still give
+        # a finite field with positive extents.
+        for align_corners in (True, False):
+            for resolution, min_point, max_point in (
+                ((1, 5, 5), [-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]),
+                ((5, 5, 5), [1.5, -0.5, -0.5], [2.0, 0.5, 0.5]),
+                ((5, 5, 5), [-0.5, -2.0, -0.5], [0.5, -1.5, 0.5]),
+            ):
+                with self.subTest(
+                    align_corners=align_corners, resolution=resolution, min=min_point
+                ):
+                    cfg = OmegaConf.merge(
+                        get_default_args(VoxelGridModule),
+                        DictConfig(
+                            {
+                                "extents": (2.0, 2.0, 2.0),
+                                "voxel_grid_FullResolutionVoxelGrid_args": {
+                                    "resolution_changes": {0: resolution},
+                                    "align_corners": align_corners,
+                                },
+                            }
+                        ),
+                    )
+                    grid = VoxelGridModule(**cfg)
+                    grid.crop_self(torch.tensor(min_point), torch.tensor(max_point))
+                    self.assertTrue(all(math.isfinite(t) for t in grid.translation))
+                    self.assertTrue(all(e > 0 for e in grid.extents))
+                    self.assertTrue(torch.isfinite(grid(torch.rand(10, 3))).all())
 
     def test_loading_state_dict(self):
         """

@@ -106,6 +106,27 @@ class TestVoxelGridImplicitFunction(TestCaseMixin, unittest.TestCase):
             expected,
         )
 
+    def test_scaffold_chunking(self):
+        """
+        The scaffold does not depend on how many xy planes are calculated at once.
+        """
+
+        def density(points):
+            self.assertEqual(points.shape[-1], 3)
+            inside = (points > 0.3).all(dim=-1) | (points < -0.4).all(dim=-1)
+            return inside.float()[..., None]
+
+        scaffolds = []
+        for chunk_size in (-1, 1, 5):
+            func = self._get_simple_implicit_function(scaffold_res=9)
+            func.scaffold_max_pool_kernel_size = 1
+            func.scaffold_occupancy_chunk_size = chunk_size
+            func._get_density = density
+            func._get_scaffold(0)
+            scaffolds.append(func.voxel_grid_scaffold.params["voxel_grid"].clone())
+        for scaffold in scaffolds[1:]:
+            self.assertClose(scaffold, scaffolds[0])
+
     def test_scaffold_filtering(self, n_test_points=100):
         """
         Test that filtering points with scaffold works.

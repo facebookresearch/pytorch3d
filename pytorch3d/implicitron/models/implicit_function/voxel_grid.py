@@ -178,7 +178,7 @@ class VoxelGridBase(ReplaceableBase, torch.nn.Module):
         epoch: Optional[int] = None,
         grid_values_with_wanted_resolution: Optional[VoxelGridValuesBase] = None,
         mode: str = "linear",
-        align_corners: bool = True,
+        align_corners: Optional[bool] = None,
         antialias: bool = False,
     ) -> Tuple[VoxelGridValuesBase, bool]:
         """
@@ -193,7 +193,8 @@ class VoxelGridBase(ReplaceableBase, torch.nn.Module):
                 `grid_values` using `self.resolution_changes`.
             grid_values_with_wanted_resolution: `VoxelGridValuesBase` to whose resolution
                 to interpolate grid_values
-            align_corners: as for torch.nn.functional.interpolate
+            align_corners: as for torch.nn.functional.interpolate.
+                Defaults to the grid's own `align_corners`.
             mode: as for torch.nn.functional.interpolate
                 'nearest' | 'bicubic' | 'linear' | 'area' | 'nearest-exact'.
                 Default: 'linear'
@@ -227,6 +228,8 @@ class VoxelGridBase(ReplaceableBase, torch.nn.Module):
             warnings.warn("Antialiased interpolation requires PyTorch 1.11+; ignoring")
 
         interp_kwargs = {"antialias": antialias} if interpolate_has_antialias else {}
+        if align_corners is None:
+            align_corners = self.align_corners
 
         def change_individual_resolution(tensor, wanted_resolution):
             if mode == "linear":
@@ -359,6 +362,48 @@ class VoxelGridBase(ReplaceableBase, torch.nn.Module):
         """
         raise NotImplementedError()
 
+    def get_resolution_of_values(
+        self, grid_values: VoxelGridValuesBase
+    ) -> torch.Tensor:
+        """
+        Returns a float tensor of shape (3,) with the resolution of `grid_values`
+        along x, y and z.
+        """
+        raise NotImplementedError()
+
+    def get_crop_index_range(
+        self,
+        min_point_local: torch.Tensor,
+        max_point_local: torch.Tensor,
+        resolution: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Returns the indices along x, y and z of the first and last voxels which
+        `crop_local` keeps, i.e. those needed to interpolate inside the box
+        between `min_point_local` and `max_point_local`.
+
+        Args:
+            min_point_local, max_point_local: as for `crop_local`.
+            resolution: as returned by `get_resolution_of_values`.
+        Returns:
+            two long tensors of shape (3,).
+        """
+        min_point_local01 = (torch.clamp(min_point_local, -1, 1) + 1) / 2
+        max_point_local01 = (torch.clamp(max_point_local, -1, 1) + 1) / 2
+        if self.align_corners:
+            mins = torch.floor(min_point_local01 * (resolution - 1))
+            maxs = torch.ceil(max_point_local01 * (resolution - 1))
+            # Keep at least two voxels along each axis that has them, so that
+            # the kept voxels' centers span a region.
+            maxs = torch.maximum(maxs, torch.minimum(mins + 1, resolution - 1))
+            mins = torch.minimum(mins, (maxs - 1).clamp(min=0))
+        else:
+            mins = torch.floor(min_point_local01 * resolution - 0.5).clamp(min=0)
+            maxs = torch.minimum(
+                torch.ceil(max_point_local01 * resolution - 0.5), resolution - 1
+            )
+        return mins.long(), maxs.long()
+
 
 @dataclass
 class FullResolutionVoxelGridValues(VoxelGridValuesBase):
@@ -408,6 +453,13 @@ class FullResolutionVoxelGrid(VoxelGridBase):
         width, height, depth = self.get_resolution(epoch)
         return {"voxel_grid": (self.n_features, width, height, depth)}
 
+    def get_resolution_of_values(
+        self, grid_values: VoxelGridValuesBase
+    ) -> torch.Tensor:
+        assert isinstance(grid_values, FullResolutionVoxelGridValues)
+        _, _, width, height, depth = grid_values.voxel_grid.shape
+        return grid_values.voxel_grid.new_tensor([width, height, depth])
+
     # pyre-ignore[14]
     def crop_local(
         self,
@@ -416,19 +468,10 @@ class FullResolutionVoxelGrid(VoxelGridBase):
         grid_values: FullResolutionVoxelGridValues,
     ) -> FullResolutionVoxelGridValues:
         assert torch.all(min_point_local < max_point_local)
-        min_point_local = torch.clamp(min_point_local, -1, 1)
-        max_point_local = torch.clamp(max_point_local, -1, 1)
-        _, _, width, height, depth = grid_values.voxel_grid.shape
-        resolution = grid_values.voxel_grid.new_tensor([width, height, depth])
-        min_point_local01 = (min_point_local + 1) / 2
-        max_point_local01 = (max_point_local + 1) / 2
-
-        if self.align_corners:
-            minx, miny, minz = torch.floor(min_point_local01 * (resolution - 1)).long()
-            maxx, maxy, maxz = torch.ceil(max_point_local01 * (resolution - 1)).long()
-        else:
-            minx, miny, minz = torch.floor(min_point_local01 * resolution - 0.5).long()
-            maxx, maxy, maxz = torch.ceil(max_point_local01 * resolution - 0.5).long()
+        resolution = self.get_resolution_of_values(grid_values)
+        (minx, miny, minz), (maxx, maxy, maxz) = self.get_crop_index_range(
+            min_point_local, max_point_local, resolution
+        )
 
         return FullResolutionVoxelGridValues(
             voxel_grid=grid_values.voxel_grid[
@@ -536,6 +579,18 @@ class CPFactorizedVoxelGrid(VoxelGridBase):
             shape_dict["basis_matrix"] = (self.n_components, self.n_features)
         return shape_dict
 
+    def get_resolution_of_values(
+        self, grid_values: VoxelGridValuesBase
+    ) -> torch.Tensor:
+        assert isinstance(grid_values, CPFactorizedVoxelGridValues)
+        return grid_values.vector_components_x.new_tensor(
+            [
+                grid_values.vector_components_x.shape[-1],
+                grid_values.vector_components_y.shape[-1],
+                grid_values.vector_components_z.shape[-1],
+            ]
+        )
+
     # pyre-ignore[14]
     def crop_local(
         self,
@@ -544,21 +599,10 @@ class CPFactorizedVoxelGrid(VoxelGridBase):
         grid_values: CPFactorizedVoxelGridValues,
     ) -> CPFactorizedVoxelGridValues:
         assert torch.all(min_point_local < max_point_local)
-        min_point_local = torch.clamp(min_point_local, -1, 1)
-        max_point_local = torch.clamp(max_point_local, -1, 1)
-        _, _, width = grid_values.vector_components_x.shape
-        _, _, height = grid_values.vector_components_y.shape
-        _, _, depth = grid_values.vector_components_z.shape
-        resolution = grid_values.vector_components_x.new_tensor([width, height, depth])
-        min_point_local01 = (min_point_local + 1) / 2
-        max_point_local01 = (max_point_local + 1) / 2
-
-        if self.align_corners:
-            minx, miny, minz = torch.floor(min_point_local01 * (resolution - 1)).long()
-            maxx, maxy, maxz = torch.ceil(max_point_local01 * (resolution - 1)).long()
-        else:
-            minx, miny, minz = torch.floor(min_point_local01 * resolution - 0.5).long()
-            maxx, maxy, maxz = torch.ceil(max_point_local01 * resolution - 0.5).long()
+        resolution = self.get_resolution_of_values(grid_values)
+        (minx, miny, minz), (maxx, maxy, maxz) = self.get_crop_index_range(
+            min_point_local, max_point_local, resolution
+        )
 
         return CPFactorizedVoxelGridValues(
             vector_components_x=grid_values.vector_components_x[:, :, minx : maxx + 1],
@@ -764,6 +808,18 @@ class VMFactorizedVoxelGrid(VoxelGridBase):
 
         return shape_dict
 
+    def get_resolution_of_values(
+        self, grid_values: VoxelGridValuesBase
+    ) -> torch.Tensor:
+        assert isinstance(grid_values, VMFactorizedVoxelGridValues)
+        return grid_values.vector_components_x.new_tensor(
+            [
+                grid_values.vector_components_x.shape[-1],
+                grid_values.vector_components_y.shape[-1],
+                grid_values.vector_components_z.shape[-1],
+            ]
+        )
+
     # pyre-ignore[14]
     def crop_local(
         self,
@@ -772,21 +828,10 @@ class VMFactorizedVoxelGrid(VoxelGridBase):
         grid_values: VMFactorizedVoxelGridValues,
     ) -> VMFactorizedVoxelGridValues:
         assert torch.all(min_point_local < max_point_local)
-        min_point_local = torch.clamp(min_point_local, -1, 1)
-        max_point_local = torch.clamp(max_point_local, -1, 1)
-        _, _, width = grid_values.vector_components_x.shape
-        _, _, height = grid_values.vector_components_y.shape
-        _, _, depth = grid_values.vector_components_z.shape
-        resolution = grid_values.vector_components_x.new_tensor([width, height, depth])
-        min_point_local01 = (min_point_local + 1) / 2
-        max_point_local01 = (max_point_local + 1) / 2
-
-        if self.align_corners:
-            minx, miny, minz = torch.floor(min_point_local01 * (resolution - 1)).long()
-            maxx, maxy, maxz = torch.ceil(max_point_local01 * (resolution - 1)).long()
-        else:
-            minx, miny, minz = torch.floor(min_point_local01 * resolution - 0.5).long()
-            maxx, maxy, maxz = torch.ceil(max_point_local01 * resolution - 0.5).long()
+        resolution = self.get_resolution_of_values(grid_values)
+        (minx, miny, minz), (maxx, maxy, maxz) = self.get_crop_index_range(
+            min_point_local, max_point_local, resolution
+        )
 
         return VMFactorizedVoxelGridValues(
             vector_components_x=grid_values.vector_components_x[:, :, minx : maxx + 1],
@@ -1013,6 +1058,9 @@ class VoxelGridModule(Configurable, torch.nn.Module):
     def crop_self(self, min_point: torch.Tensor, max_point: torch.Tensor) -> None:
         """
         Crops self to only represent points between min_point and max_point (inclusive).
+        The voxels needed to interpolate inside that box are kept and resampled to
+        the current resolution, and `translation` and `extents` are updated to the
+        region they cover, so that the represented field does not move.
 
         Args:
             min_point: torch.Tensor of shape (3,). Has x, y and z coordinates
@@ -1023,11 +1071,13 @@ class VoxelGridModule(Configurable, torch.nn.Module):
             nothing
         """
         locator = self._get_volume_locator()
+        min_point_local = locator.world_to_local_coords(min_point[None])[0]
+        max_point_local = locator.world_to_local_coords(max_point[None])[0]
         #  torch.nn.modules.module.Module]` is not a function.
         # pyre-fixme[29]: `Union[Tensor, Module]` is not a function.
         old_grid_values = self.voxel_grid.values_type(**self.params)
-        new_grid_values = self.voxel_grid.crop_world(
-            min_point, max_point, old_grid_values, locator
+        new_grid_values = self.voxel_grid.crop_local(
+            min_point_local, max_point_local, old_grid_values
         )
         grid_values, _ = self.voxel_grid.change_resolution(
             new_grid_values, grid_values_with_wanted_resolution=old_grid_values
@@ -1039,10 +1089,28 @@ class VoxelGridModule(Configurable, torch.nn.Module):
                 if val is not None
             }
         )
-        # New center of voxel grid is the middle point between max and min points.
-        self.translation = tuple((max_point + min_point) / 2)
-        # new extents of voxel grid are distances between min and max points
-        self.extents = tuple(max_point - min_point)
+
+        # The kept voxels cover [low, high] in the old local coordinates: between
+        # the centers of the outermost ones if align_corners, otherwise between
+        # their outer faces. This becomes [-1, 1] in the new local coordinates.
+        resolution = self.voxel_grid.get_resolution_of_values(old_grid_values)
+        mins, maxs = self.voxel_grid.get_crop_index_range(
+            min_point_local, max_point_local, resolution
+        )
+        if self.voxel_grid.get_align_corners():
+            # An axis of size 1 is constant, so its region stays [-1, 1].
+            spacing = (resolution - 1).clamp(min=1)
+            low = torch.where(resolution > 1, 2 * mins / spacing - 1, -1.0)
+            high = torch.where(resolution > 1, 2 * maxs / spacing - 1, 1.0)
+        else:
+            low = 2 * mins / resolution - 1
+            high = 2 * (maxs + 1) / resolution - 1
+        half_extents = resolution.new_tensor(self.extents) / 2
+        translation = resolution.new_tensor(self.translation)
+        self.translation = tuple(
+            (translation + half_extents * (low + high) / 2).tolist()
+        )
+        self.extents = tuple((half_extents * (high - low)).tolist())
 
     def _get_volume_locator(self) -> VolumeLocator:
         """
@@ -1092,10 +1160,10 @@ class VoxelGridModule(Configurable, torch.nn.Module):
                 width * (xresolution - 1) / xresolution if xresolution > 1 else width
             )
             height = (
-                height * (xresolution - 1) / xresolution if xresolution > 1 else height
+                height * (yresolution - 1) / yresolution if yresolution > 1 else height
             )
             depth = (
-                depth * (xresolution - 1) / xresolution if xresolution > 1 else depth
+                depth * (zresolution - 1) / zresolution if zresolution > 1 else depth
             )
         xs = torch.linspace(
             -width / 2, width / 2, xresolution, device=self.get_device()
@@ -1107,7 +1175,10 @@ class VoxelGridModule(Configurable, torch.nn.Module):
             -depth / 2, depth / 2, zresolution, device=self.get_device()
         )
         xmesh, ymesh, zmesh = torch.meshgrid(xs, ys, zs, indexing="ij")
-        return torch.stack((xmesh, ymesh, zmesh), dim=3)
+        translation = torch.tensor(
+            [float(t) for t in self.translation], device=self.get_device()
+        )
+        return torch.stack((xmesh, ymesh, zmesh), dim=3) + translation
 
 
 class _RegistratedBufferDict(torch.nn.Module, Mapping):
