@@ -122,13 +122,10 @@ torch::Tensor RasterizePointsCoarseCpu(
   auto bin_points_a = bin_points.accessor<int32_t, 4>();
   auto radius_a = radius.accessor<float, 1>();
 
-  const float ndc_x_range = NonSquareNdcRange(W, H);
-  const float pixel_width_x = ndc_x_range / W;
-  const float bin_width_x = pixel_width_x * bin_size;
-
-  const float ndc_y_range = NonSquareNdcRange(H, W);
-  const float pixel_width_y = ndc_y_range / H;
-  const float bin_width_y = pixel_width_y * bin_size;
+  // As in the CUDA version, a bin extends half a pixel beyond the centers of
+  // its outermost pixels.
+  const float half_pix_x = NonSquareNdcRange(W, H) / 2.0f / W;
+  const float half_pix_y = NonSquareNdcRange(H, W) / 2.0f / H;
 
   for (int n = 0; n < N; ++n) {
     // Loop through each pointcloud in the batch.
@@ -139,16 +136,19 @@ torch::Tensor RasterizePointsCoarseCpu(
     const int point_stop_idx =
         (point_start_idx + num_points_per_cloud[n].item().to<int32_t>());
 
-    float bin_y_min = -1.0f;
-    float bin_y_max = bin_y_min + bin_width_y;
-
     // Iterate through the horizontal bins from top to bottom.
     for (int by = 0; by < BH; by++) {
-      float bin_x_min = -1.0f;
-      float bin_x_max = bin_x_min + bin_width_x;
+      const float bin_y_min =
+          PixToNonSquareNdc(by * bin_size, H, W) - half_pix_y;
+      const float bin_y_max =
+          PixToNonSquareNdc((by + 1) * bin_size - 1, H, W) + half_pix_y;
 
       // Iterate through bins on this horizontal line, left to right.
       for (int bx = 0; bx < BW; bx++) {
+        const float bin_x_min =
+            PixToNonSquareNdc(bx * bin_size, W, H) - half_pix_x;
+        const float bin_x_max =
+            PixToNonSquareNdc((bx + 1) * bin_size - 1, W, H) + half_pix_x;
         int32_t points_hit = 0;
         for (int p = point_start_idx; p < point_stop_idx; ++p) {
           float px = points_a[p][0];
@@ -165,8 +165,8 @@ torch::Tensor RasterizePointsCoarseCpu(
 
           // Use a half-open interval so that points exactly on the
           // boundary between bins will fall into exactly one bin.
-          bool x_hit = (point_x_min <= bin_x_max) && (bin_x_min <= point_x_max);
-          bool y_hit = (point_y_min <= bin_y_max) && (bin_y_min <= point_y_max);
+          bool x_hit = (point_x_min <= bin_x_max) && (bin_x_min < point_x_max);
+          bool y_hit = (point_y_min <= bin_y_max) && (bin_y_min < point_y_max);
           if (x_hit && y_hit) {
             // Got too many points for this bin, so throw an error.
             if (points_hit >= max_points_per_bin) {
@@ -180,14 +180,7 @@ torch::Tensor RasterizePointsCoarseCpu(
         }
         // Record the number of points found in this bin
         points_per_bin_a[n][by][bx] = points_hit;
-
-        // Shift the bin to the right for the next loop iteration
-        bin_x_min = bin_x_max;
-        bin_x_max = bin_x_min + bin_width_x;
       }
-      // Shift the bin down for the next loop iteration
-      bin_y_min = bin_y_max;
-      bin_y_max = bin_y_min + bin_width_y;
     }
   }
   return bin_points;

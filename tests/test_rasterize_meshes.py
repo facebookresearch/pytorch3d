@@ -321,60 +321,61 @@ class TestRasterizeMeshes(TestCaseMixin, unittest.TestCase):
     def test_compare_coarse_cpu_vs_cuda(self):
         torch.manual_seed(231)
         N = 1
-        image_size = (512, 512)
-        blur_radius = 0.0
-        bin_size = 32
-        max_faces_per_bin = 20
+        for image_size in ((512, 512), (256, 512), (512, 256)):
+            with self.subTest(image_size=image_size):
+                blur_radius = 0.0
+                bin_size = 32
+                max_faces_per_bin = 20
 
-        device = torch.device("cpu")
+                device = torch.device("cpu")
 
-        meshes = ico_sphere(2, device)
-        faces = meshes.faces_packed()
-        verts = meshes.verts_packed()
-        faces_verts = verts[faces]
-        num_faces_per_mesh = meshes.num_faces_per_mesh()
-        mesh_to_face_first_idx = meshes.mesh_to_faces_packed_first_idx()
+                meshes = ico_sphere(2, device)
+                faces = meshes.faces_packed()
+                verts = meshes.verts_packed()
+                faces_verts = verts[faces]
+                num_faces_per_mesh = meshes.num_faces_per_mesh()
+                mesh_to_face_first_idx = meshes.mesh_to_faces_packed_first_idx()
 
-        bin_faces_cpu = _C._rasterize_meshes_coarse(
-            faces_verts,
-            mesh_to_face_first_idx,
-            num_faces_per_mesh,
-            image_size,
-            blur_radius,
-            bin_size,
-            max_faces_per_bin,
-        )
-        device = get_random_cuda_device()
-        meshes = meshes.clone().to(device)
+                bin_faces_cpu = _C._rasterize_meshes_coarse(
+                    faces_verts,
+                    mesh_to_face_first_idx,
+                    num_faces_per_mesh,
+                    image_size,
+                    blur_radius,
+                    bin_size,
+                    max_faces_per_bin,
+                )
+                device = get_random_cuda_device()
+                meshes = meshes.clone().to(device)
 
-        faces = meshes.faces_packed()
-        verts = meshes.verts_packed()
-        faces_verts = verts[faces]
-        num_faces_per_mesh = meshes.num_faces_per_mesh()
-        mesh_to_face_first_idx = meshes.mesh_to_faces_packed_first_idx()
+                faces = meshes.faces_packed()
+                verts = meshes.verts_packed()
+                faces_verts = verts[faces]
+                num_faces_per_mesh = meshes.num_faces_per_mesh()
+                mesh_to_face_first_idx = meshes.mesh_to_faces_packed_first_idx()
 
-        bin_faces_cuda = _C._rasterize_meshes_coarse(
-            faces_verts,
-            mesh_to_face_first_idx,
-            num_faces_per_mesh,
-            image_size,
-            blur_radius,
-            bin_size,
-            max_faces_per_bin,
-        )
+                bin_faces_cuda = _C._rasterize_meshes_coarse(
+                    faces_verts,
+                    mesh_to_face_first_idx,
+                    num_faces_per_mesh,
+                    image_size,
+                    blur_radius,
+                    bin_size,
+                    max_faces_per_bin,
+                )
 
-        # Bin faces might not be the same: CUDA version might write them in
-        # any order. But if we sort the non-(-1) elements of the CUDA output
-        # then they should be the same.
+                # Bin faces might not be the same: CUDA version might write them in
+                # any order. But if we sort the non-(-1) elements of the CUDA output
+                # then they should be the same.
 
-        for n in range(N):
-            for by in range(bin_faces_cpu.shape[1]):
-                for bx in range(bin_faces_cpu.shape[2]):
-                    K = (bin_faces_cuda[n, by, bx] != -1).sum().item()
-                    idxs_cpu = bin_faces_cpu[n, by, bx].tolist()
-                    idxs_cuda = bin_faces_cuda[n, by, bx].tolist()
-                    idxs_cuda[:K] = sorted(idxs_cuda[:K])
-                    self.assertEqual(idxs_cpu, idxs_cuda)
+                for n in range(N):
+                    for by in range(bin_faces_cpu.shape[1]):
+                        for bx in range(bin_faces_cpu.shape[2]):
+                            K = (bin_faces_cuda[n, by, bx] != -1).sum().item()
+                            idxs_cpu = bin_faces_cpu[n, by, bx].tolist()
+                            idxs_cuda = bin_faces_cuda[n, by, bx].tolist()
+                            idxs_cuda[:K] = sorted(idxs_cuda[:K])
+                            self.assertEqual(idxs_cpu, idxs_cuda)
 
     def test_python_vs_cpp_bary_clip(self):
         torch.manual_seed(232)

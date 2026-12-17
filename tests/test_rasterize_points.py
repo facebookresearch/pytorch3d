@@ -430,62 +430,63 @@ class TestRasterizePoints(TestCaseMixin, unittest.TestCase):
         torch.manual_seed(231)
         N = 3
         max_P = 1000
-        image_size = (64, 64)
-        radius = 0.1
-        bin_size = 16
-        max_points_per_bin = 500
+        for image_size in ((64, 64), (32, 64), (64, 32)):
+            with self.subTest(image_size=image_size):
+                radius = 0.1
+                bin_size = 16
+                max_points_per_bin = 1000
 
-        # create heterogeneous point clouds
-        points = []
-        for _ in range(N):
-            p = np.random.choice(max_P)
-            points.append(torch.randn(p, 3))
+                # create heterogeneous point clouds
+                points = []
+                for _ in range(N):
+                    p = np.random.choice(max_P)
+                    points.append(torch.randn(p, 3))
 
-        pointclouds = Pointclouds(points=points)
-        points_packed = pointclouds.points_packed()
-        cloud_to_packed_first_idx = pointclouds.cloud_to_packed_first_idx()
-        num_points_per_cloud = pointclouds.num_points_per_cloud()
+                pointclouds = Pointclouds(points=points)
+                points_packed = pointclouds.points_packed()
+                cloud_to_packed_first_idx = pointclouds.cloud_to_packed_first_idx()
+                num_points_per_cloud = pointclouds.num_points_per_cloud()
 
-        radius = torch.full((points_packed.shape[0],), fill_value=radius)
-        args = (
-            points_packed,
-            cloud_to_packed_first_idx,
-            num_points_per_cloud,
-            image_size,
-            radius,
-            bin_size,
-            max_points_per_bin,
-        )
-        bp_cpu = _C._rasterize_points_coarse(*args)
+                radius = torch.full((points_packed.shape[0],), fill_value=radius)
+                args = (
+                    points_packed,
+                    cloud_to_packed_first_idx,
+                    num_points_per_cloud,
+                    image_size,
+                    radius,
+                    bin_size,
+                    max_points_per_bin,
+                )
+                bp_cpu = _C._rasterize_points_coarse(*args)
 
-        device = get_random_cuda_device()
-        pointclouds_cuda = pointclouds.to(device)
-        points_packed = pointclouds_cuda.points_packed()
-        cloud_to_packed_first_idx = pointclouds_cuda.cloud_to_packed_first_idx()
-        num_points_per_cloud = pointclouds_cuda.num_points_per_cloud()
-        radius = radius.to(device)
-        args = (
-            points_packed,
-            cloud_to_packed_first_idx,
-            num_points_per_cloud,
-            image_size,
-            radius,
-            bin_size,
-            max_points_per_bin,
-        )
-        bp_cuda = _C._rasterize_points_coarse(*args)
+                device = get_random_cuda_device()
+                pointclouds_cuda = pointclouds.to(device)
+                points_packed = pointclouds_cuda.points_packed()
+                cloud_to_packed_first_idx = pointclouds_cuda.cloud_to_packed_first_idx()
+                num_points_per_cloud = pointclouds_cuda.num_points_per_cloud()
+                radius = radius.to(device)
+                args = (
+                    points_packed,
+                    cloud_to_packed_first_idx,
+                    num_points_per_cloud,
+                    image_size,
+                    radius,
+                    bin_size,
+                    max_points_per_bin,
+                )
+                bp_cuda = _C._rasterize_points_coarse(*args)
 
-        # Bin points might not be the same: CUDA version might write them in
-        # any order. But if we sort the non-(-1) elements of the CUDA output
-        # then they should be the same.
-        for n in range(N):
-            for by in range(bp_cpu.shape[1]):
-                for bx in range(bp_cpu.shape[2]):
-                    K = (bp_cpu[n, by, bx] != -1).sum().item()
-                    idxs_cpu = bp_cpu[n, by, bx].tolist()
-                    idxs_cuda = bp_cuda[n, by, bx].tolist()
-                    idxs_cuda[:K] = sorted(idxs_cuda[:K])
-                    self.assertEqual(idxs_cpu, idxs_cuda)
+                # Bin points might not be the same: CUDA version might write them in
+                # any order. But if we sort the non-(-1) elements of the CUDA output
+                # then they should be the same.
+                for n in range(N):
+                    for by in range(bp_cpu.shape[1]):
+                        for bx in range(bp_cpu.shape[2]):
+                            K = (bp_cpu[n, by, bx] != -1).sum().item()
+                            idxs_cpu = bp_cpu[n, by, bx].tolist()
+                            idxs_cuda = bp_cuda[n, by, bx].tolist()
+                            idxs_cuda[:K] = sorted(idxs_cuda[:K])
+                            self.assertEqual(idxs_cpu, idxs_cuda)
 
     def _test_coarse_rasterize(self, device):
         #
