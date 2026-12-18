@@ -611,6 +611,7 @@ def _add_struct_from_batch(
         struct = RayBundle(
             **{
                 attr: getattr(batched_struct, attr)[
+                    # pyrefly: ignore [unsupported-operation]
                     first_idxs[struct_idx] : first_idxs[struct_idx + 1]
                 ]
                 for attr in ["origins", "directions", "lengths", "xys"]
