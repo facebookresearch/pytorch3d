@@ -10,6 +10,7 @@ import unittest
 import numpy as np
 import torch
 from PIL import Image
+from pytorch3d.io import load_obj
 from pytorch3d.renderer import (
     FoVOrthographicCameras,
     FoVPerspectiveCameras,
@@ -20,6 +21,7 @@ from pytorch3d.renderer import (
     PointsRasterizationSettings,
     PointsRasterizer,
     RasterizationSettings,
+    TexturesAtlas,
 )
 from pytorch3d.renderer.fisheyecameras import FishEyeCameras
 from pytorch3d.structures import Pointclouds
@@ -27,6 +29,7 @@ from pytorch3d.structures.meshes import Meshes
 from pytorch3d.utils.ico_sphere import ico_sphere
 
 from .common_testing import (
+    get_pytorch3d_dir,
     get_tests_dir,
     skip_opengl_requested,
     TestCaseMixin,
@@ -278,10 +281,6 @@ class TestMeshRasterizer(unittest.TestCase):
             bin_size=0,
             perspective_correct=True,
         )
-        from pytorch3d.io import load_obj
-        from pytorch3d.renderer import TexturesAtlas
-
-        from .common_testing import get_pytorch3d_dir
 
         TUTORIAL_DATA_DIR = get_pytorch3d_dir() / "docs/tutorials/data"
         obj_filename = TUTORIAL_DATA_DIR / "cow_mesh/cow.obj"
