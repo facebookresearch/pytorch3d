@@ -564,6 +564,54 @@ class TestCamerasCommon(TestCaseMixin, unittest.TestCase):
                     )
                     self.assertTrue(torch.allclose(xyz_unproj, matching_xyz, atol=1e-4))
 
+    def test_unproject_points_kwargs(self):
+        """
+        Checks that camera parameters passed to unproject_points override the
+        ones set at construction, as they do when projecting.
+        """
+        screen_params = {
+            "focal_length": 300.0,
+            "principal_point": ((320.0, 240.0),),
+            "in_ndc": False,
+            "image_size": ((480, 640),),
+        }
+        screen_overrides = (
+            {"image_size": ((960, 1280),)},
+            {"principal_point": torch.tensor([[100.0, 50.0]])},
+        )
+        cases = (
+            (FoVPerspectiveCameras, {}, ({"fov": 30.0},)),
+            (FoVOrthographicCameras, {}, ({"max_x": 2.0},)),
+            (PerspectiveCameras, screen_params, screen_overrides),
+            (OrthographicCameras, screen_params, screen_overrides),
+        )
+        xyz = torch.randn(1, 10, 3) * 0.3
+        R, T = look_at_view_transform(dist=4.0, elev=20.0, azim=35.0)
+
+        for cam_type, params, overrides in cases:
+            for kwargs in overrides:
+                for to_world in (False, True):
+                    with self.subTest(
+                        cam_type=cam_type.__name__,
+                        kwargs=list(kwargs),
+                        world_coordinates=to_world,
+                    ):
+                        cameras = cam_type(R=R, T=T, **params)
+                        xyz_cam = (
+                            cameras.get_world_to_view_transform().transform_points(xyz)
+                        )
+                        xy = cameras.transform_points_ndc(xyz, **kwargs)[..., :2]
+                        xy_depth = torch.cat((xy, xyz_cam[..., 2:]), dim=2)
+                        xyz_unproj = cameras.unproject_points(
+                            xy_depth,
+                            world_coordinates=to_world,
+                            from_ndc=True,
+                            **kwargs,
+                        )
+                        self.assertClose(
+                            xyz_unproj, xyz if to_world else xyz_cam, atol=1e-4
+                        )
+
     @staticmethod
     def unproject_points(
         cam_type, batch_size=50, num_points=100, device: Device = "cpu"
