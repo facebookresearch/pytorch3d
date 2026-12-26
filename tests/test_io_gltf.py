@@ -395,3 +395,27 @@ class TestMeshGltfIO(TestCaseMixin, unittest.TestCase):
         glb = DATA_DIR / "example_write_texturesvertex.glb"
         _write(mesh, glb)
         glb.unlink()
+
+    def test_save_load_faces(self):
+        # an odd number of faces, and more vertices than 16 bit indices can address
+        for num_verts, num_faces in [(4, 1), (4, 2), (70000, 2)]:
+            with self.subTest(num_verts=num_verts, num_faces=num_faces):
+                verts = torch.rand(num_verts, 3)
+                faces = torch.tensor([[0, 1, num_verts - 1], [2, 1, 0]])[:num_faces]
+                mesh = Meshes(
+                    verts=[verts],
+                    faces=[faces],
+                    textures=TexturesVertex([torch.rand(num_verts, 3)]),
+                )
+
+                with TemporaryDirectory() as temp_dir:
+                    glb = Path(temp_dir) / "mesh.glb"
+                    _write(mesh, glb)
+                    reloaded = _load(glb)
+
+                self.assertClose(reloaded.verts_packed(), verts)
+                self.assertClose(reloaded.faces_packed(), faces)
+                self.assertClose(
+                    reloaded.textures.verts_features_packed(),
+                    mesh.textures.verts_features_packed(),
+                )
