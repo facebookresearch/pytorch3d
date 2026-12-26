@@ -29,6 +29,7 @@ from pytorch3d.renderer.mesh import (
     HardPhongShader,
     MeshRasterizer,
     MeshRenderer,
+    TexturesUV,
     TexturesVertex,
 )
 from pytorch3d.structures import Meshes
@@ -255,6 +256,26 @@ class TestMeshGltfIO(TestCaseMixin, unittest.TestCase):
             ico_sphere_mesh.faces_padded().cpu(),
             mesh_reload.faces_padded().cpu(),
         )
+
+    def test_save_texturesuv_leaves_mesh_unchanged(self):
+        verts = torch.tensor([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
+        faces = torch.tensor([[0, 1, 2], [0, 2, 1]])
+        verts_uvs = torch.tensor([[0.0, 1.0], [1.0, 0.75], [0.0, 0.25]])
+        expected = verts_uvs.clone()
+        texture = TexturesUV(
+            maps=torch.rand(1, 4, 4, 3),
+            faces_uvs=faces[None],
+            verts_uvs=verts_uvs[None],
+        )
+        mesh = Meshes(verts=[verts], faces=[faces], textures=texture)
+
+        with TemporaryDirectory() as temp_dir:
+            for name in ["first.glb", "second.glb"]:
+                glb = Path(temp_dir) / name
+                _write(mesh, glb)
+                self.assertClose(mesh.textures.verts_uvs_padded()[0], expected)
+                reloaded = _load(glb)
+                self.assertClose(reloaded.textures.verts_uvs_padded()[0], expected)
 
     def test_load_cow_no_texture(self):
         """
