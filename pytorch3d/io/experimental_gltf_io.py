@@ -651,7 +651,11 @@ class _GLTFWriter:
             element_max = list(map(float, np.max(data, axis=0)))
             byte_per_element = 3 * _DTYPE_BYTES[_ITEM_TYPES[_ComponentType.FLOAT]]
         elif key == "indices":
-            component_type = _ComponentType.UNSIGNED_SHORT
+            # glTF reserves the largest value of the type, so 65535 is not an index
+            if len(self.mesh.verts_packed()) <= 65535:
+                component_type = _ComponentType.UNSIGNED_SHORT
+            else:
+                component_type = _ComponentType.UNSIGNED_INT
             data = (
                 self.mesh.faces_packed()
                 .cpu()
@@ -662,9 +666,7 @@ class _GLTFWriter:
             buffer_view = 1
             element_min = [int(np.min(data))]
             element_max = [int(np.max(data))]
-            byte_per_element = (
-                3 * _DTYPE_BYTES[_ITEM_TYPES[_ComponentType.UNSIGNED_SHORT]]
-            )
+            byte_per_element = 3 * _DTYPE_BYTES[_ITEM_TYPES[component_type]]
         else:
             raise NotImplementedError(
                 "invalid key accessor, should be one of positions, indices or texcoords"
@@ -708,9 +710,6 @@ class _GLTFWriter:
             target = _TargetType.ELEMENT_ARRAY_BUFFER
             bufferview["byteStride"] = int(byte_per_element)
         elif key == "indices":
-            byte_per_element = (
-                3 * _DTYPE_BYTES[_ITEM_TYPES[_ComponentType.UNSIGNED_SHORT]]
-            )
             target = _TargetType.ELEMENT_ARRAY_BUFFER
 
         bufferview["target"] = target
@@ -767,7 +766,9 @@ class _GLTFWriter:
         byte_offset += pos_byte
 
         self._write_bufferview("indices", byte_length=idx_byte, offset=byte_offset)
-        byte_offset += idx_byte
+        # the data after the indices must start at a multiple of 4 bytes
+        idx_padding = -idx_byte % 4
+        byte_offset += idx_byte + idx_padding
 
         if include_textures:
             if texcoords:
@@ -809,6 +810,7 @@ class _GLTFWriter:
         self.buffer_stream.write(struct.pack("<II", byte_offset, _BINARY_CHUNK_TYPE))
         self.buffer_stream.write(pos_data)
         self.buffer_stream.write(idx_data)
+        self.buffer_stream.write(b"\0" * idx_padding)
         if include_textures:
             self.buffer_stream.write(tex_data)
         if include_image:
