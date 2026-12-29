@@ -1644,17 +1644,19 @@ def look_at_rotation(
     """
     This function takes a vector 'camera_position' which specifies the location
     of the camera in world coordinates and two vectors `at` and `up` which
-    indicate the position of the object and the up directions of the world
-    coordinate system respectively. The object is assumed to be centered at
-    the origin.
+    indicate the point the camera looks at and the up direction of the world
+    coordinate system respectively.
 
     The output is a rotation matrix representing the transformation
     from world coordinates -> view coordinates.
 
     Args:
         camera_position: position of the camera in world coordinates
-        at: position of the object in world coordinates
+        at: the point the camera looks at, in world coordinates
         up: vector specifying the up direction in the world coordinate frame.
+            The component of `up` perpendicular to the viewing direction
+            (from `camera_position` towards `at`) becomes the camera's +Y
+            axis, so `up` must not be parallel to the viewing direction.
 
     The inputs camera_position, at and up can each be a
         - 3 element tuple/list
@@ -1715,8 +1717,11 @@ def look_at_view_transform(
             angles are specified in degrees or radians.
         eye: the position of the camera(s) in world coordinates. If eye is not
             None, it will override the camera position derived from dist, elev, azim.
-        up: the direction of the x axis in the world coordinate system.
-        at: the position of the object(s) in world coordinates.
+        up: the up direction in world coordinates, (0, 1, 0) by default. The
+            component of `up` perpendicular to the viewing direction (from the
+            camera towards `at`) becomes the camera's +Y axis, so `up` must
+            not be parallel to the viewing direction.
+        at: the point(s) in world coordinates that the camera looks at.
         eye, up and at can be of shape (1, 3) or (N, 3).
 
     Returns:
