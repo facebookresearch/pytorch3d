@@ -815,6 +815,26 @@ class TestMarchingCubes(TestCaseMixin, unittest.TestCase):
         self.assertClose(verts[0], expected_verts)
         self.assertClose(faces[0], expected_faces)
 
+    def test_cuda_degenerate_triangles(self):
+        # One corner is above the isolevel and one is equal to it, so one of
+        # the cube's triangles has two corners on the same point.
+        volume = torch.tensor([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.5])
+        volume = volume.reshape(1, 2, 2, 2)
+        # Integer values give many corners that are equal to the isolevel.
+        torch.manual_seed(0)
+        random_volume = torch.randint(0, 3, (2, 5, 6, 7)).float()
+
+        for vol, isolevel in ((volume, 0.5), (random_volume, 1)):
+            verts, faces = marching_cubes(vol, isolevel)
+            verts_cuda, faces_cuda = marching_cubes(vol.cuda(), isolevel)
+            for v, f, v_cuda, f_cuda in zip(verts, faces, verts_cuda, faces_cuda):
+                # The two implementations order verts and faces differently
+                self.assertEqual(len(v_cuda), len(v))
+                self.assertEqual(
+                    sorted(v_cuda.cpu()[f_cuda.cpu()].tolist()),
+                    sorted(v[f].tolist()),
+                )
+
     def test_large_grid_edge_ids(self):
         # The C++ implementation identifies a vertex by hashing the pair of
         # grid-point ids of the edge it lies on. Grid-point ids run up to

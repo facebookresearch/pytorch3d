@@ -280,6 +280,15 @@ def marching_cubes(
         vol = vol_batch[i]
         thresh = ((vol.max() + vol.min()) / 2).item() if isolevel is None else isolevel
         verts, faces, ids = _marching_cubes.apply(vol, thresh)
+        if vol.is_cuda:
+            # Drop the degenerate triangles, as the CPU implementation does.
+            # Here verts holds the three corners of each face, in face order.
+            corners = verts.view(-1, 3, 3)
+            same = (corners - corners.roll(1, dims=1)).abs() < EPS
+            keep = ~same.all(dim=2).any(dim=1)
+            verts = corners[keep].view(-1, 3)
+            ids = ids.view(-1, 3)[keep].flatten()
+            faces = faces[: len(ids) // 3]
         if len(faces) > 0 and len(verts) > 0:
             # Convert from world coordinates ([0, D-1], [0, H-1], [0, W-1]) to
             # local coordinates in the range [-1, 1]
